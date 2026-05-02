@@ -1,0 +1,2000 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Спорт Менеджер</title>
+<script src="https://telegram.org/js/telegram-web-app.js">
+// ══════════════════════════════════════
+//  LINEUP SWAP SYSTEM
+// ══════════════════════════════════════
+let swapSlot = null; // {type:'pitch'|'hockey', pos, playerId, lineKey?}
+
+function onSlotClick(type, pos, playerId, lineKey) {
+  swapSlot = { type, pos, playerId: playerId || null, lineKey: lineKey || null };
+  openSwapModal(type, pos, playerId, lineKey);
+}
+
+function openSwapModal(type, pos, currentPlayerId, lineKey) {
+  const posLabel = POS_LABEL[pos] || pos;
+  const currentPlayer = currentPlayerId ? G.players.find(p => p.id === currentPlayerId) : null;
+
+  document.getElementById('swap-pos-label').textContent = posLabel;
+
+  // All available players to put here
+  const allPlayers = [...G.players].sort((a, b) => b.rating - a.rating);
+
+  let html = '';
+
+  // Option: remove player from slot (set empty)
+  if (currentPlayer) {
+    html += `<div class="swap-empty" onclick="confirmSwap(null)">
+      ❌ Убрать ${currentPlayer.name.split(' ').slice(-1)[0]} из стартового состава
+    </div>`;
+  }
+
+  html += allPlayers.map(p => {
+    const isCurrent = currentPlayerId === p.id;
+    const rc = ratColor(p.rating);
+    const energyColor = p.energy < 40 ? '#ef4444' : p.energy < 65 ? '#f59e0b' : '#16c784';
+    const posMatch = p.pos === pos;
+    return `<div class="swap-player-row${isCurrent ? ' cur-slot' : ''}" onclick="confirmSwap('${p.id}')">
+      <div class="swap-av" style="background:${p.injured?'#1f1010':'#1a2640'}">${p.name[0]}</div>
+      <div class="swap-info">
+        <div class="swap-nm">${p.name} ${p.injured ? '🏥' : ''} ${posMatch ? '<span style="color:#16c784;font-size:10px">✓ позиция</span>' : ''}</div>
+        <div class="swap-meta">
+          ${POS_LABEL[p.pos]||p.pos} · ${p.age}л · 
+          <span style="color:${energyColor}">⚡${p.energy}%</span> · 
+          Форма ${p.form}%
+          ${isCurrent ? ' · <b style="color:#3b82f6">сейчас на поле</b>' : ''}
+        </div>
+      </div>
+      <div class="swap-rat ${rc}">${p.rating}</div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('swap-list').innerHTML = html;
+  document.getElementById('swap-modal').classList.add('on');
+
+  // Highlight selected slot
+  if (type === 'pitch') renderPitch();
+  else renderHockeyLines();
+}
+
+function confirmSwap(newPlayerId) {
+  if (!swapSlot) { closeSwap(); return; }
+
+  const { type, pos, playerId: oldPlayerId, lineKey } = swapSlot;
+
+  if (newPlayerId === null) {
+    // Remove from slot — player stays in squad, just position cleared conceptually
+    // We change their position to bench by giving them a bench tag
+    if (oldPlayerId) {
+      const p = G.players.find(x => x.id === oldPlayerId);
+      if (p) {
+        p.pos = 'bench_' + p.pos; // mark as benched
+        toast(`🪑 ${p.name.split(' ').slice(-1)[0]} переведён в запас`);
+      }
+    }
+    save(); closeSwap(); renderSquad(); return;
+  }
+
+  const newPlayer = G.players.find(x => x.id === newPlayerId);
+  if (!newPlayer) { closeSwap(); return; }
+  const oldPlayer = oldPlayerId ? G.players.find(x => x.id === oldPlayerId) : null;
+
+  if (oldPlayer && oldPlayer.id === newPlayer.id) {
+    // Same player — no change
+    closeSwap(); return;
+  }
+
+  // Swap positions: new player takes this pos, old player takes new player's pos
+  const newPlayerOldPos = newPlayer.pos;
+  newPlayer.pos = pos.startsWith('bench_') ? pos.replace('bench_','') : pos;
+
+  if (oldPlayer) {
+    // Old player gets new player's old position
+    oldPlayer.pos = newPlayerOldPos.startsWith('bench_') ? newPlayerOldPos.replace('bench_','') : newPlayerOldPos;
+    toast(`🔄 ${newPlayer.name.split(' ').slice(-1)[0]} ↔ ${oldPlayer.name.split(' ').slice(-1)[0]}`);
+  } else {
+    toast(`✅ ${newPlayer.name.split(' ').slice(-1)[0]} → ${POS_LABEL[pos]||pos}`);
+  }
+
+  save();
+  closeSwap();
+  renderSquad();
+}
+
+function closeSwap() {
+  swapSlot = null;
+  document.getElementById('swap-modal').classList.remove('on');
+  renderSquad();
+}
+
+// Close swap modal on overlay click
+document.addEventListener('click', e => {
+  const modal = document.getElementById('swap-modal');
+  if (modal && modal.classList.contains('on') && e.target === modal) closeSwap();
+});
+
+</script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@300;400;500;600;700&display=swap');
+:root{
+  --bg:#080d18;--card:#0f1624;--card2:#141e30;--card3:#1a2640;
+  --acc:#16c784;--acc2:#f59e0b;--acc3:#3b82f6;--red:#ef4444;--purple:#8b5cf6;
+  --text:#f1f5f9;--muted:#64748b;--muted2:#94a3b8;
+  --border:rgba(255,255,255,.07);--border2:rgba(255,255,255,.12);
+  --glow:0 0 20px rgba(22,199,132,.25);--r:12px;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation;}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;overflow-x:hidden;}
+::-webkit-scrollbar{width:2px;}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.08);}
+button{cursor:pointer;border:none;outline:none;font-family:'Inter',sans-serif;}
+input,select{font-family:'Inter',sans-serif;}
+.bebas{font-family:'Bebas Neue',sans-serif;letter-spacing:1.5px;}
+
+/* SCREENS */
+.screen{display:none;min-height:100dvh;padding:12px 12px 76px;animation:fadeIn .2s;}
+.screen.active{display:block;}.screen.active.flex-screen{display:flex;}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
+
+/* NAV */
+#nav{position:fixed;bottom:0;left:0;right:0;height:60px;padding-bottom:env(safe-area-inset-bottom);
+  background:var(--card);border-top:1px solid var(--border);display:flex;z-index:200;}
+.nb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  color:var(--muted);transition:.2s;font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:.3px;border:none;background:none;}
+.nb .ni{font-size:18px;line-height:1.2;}
+.nb.on{color:var(--acc);}
+
+/* SETUP */
+#screen-setup{flex-direction:column;align-items:center;padding:20px 16px 100px;
+  background:radial-gradient(ellipse 80% 50% at 50% 0%,rgba(22,199,132,.06),transparent);}
+#screen-setup.active{display:flex!important;}
+.setup-logo{width:80px;height:80px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc3));
+  display:flex;align-items:center;justify-content:center;font-size:40px;margin:20px auto 12px;box-shadow:var(--glow);}
+.setup-h{font-size:28px;text-align:center;color:var(--acc);margin-bottom:4px;}
+.setup-sub{font-size:12px;color:var(--muted2);text-align:center;margin-bottom:28px;line-height:1.6;}
+
+.sport-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:320px;margin-bottom:20px;}
+.sport-opt{background:var(--card2);border:2px solid var(--border);border-radius:var(--r);
+  padding:16px 8px;text-align:center;cursor:pointer;transition:.25s;}
+.sport-opt.sel{border-color:var(--acc);background:rgba(22,199,132,.07);}
+.sport-opt .so-ico{font-size:32px;margin-bottom:4px;}
+.sport-opt .so-lbl{font-size:13px;font-weight:600;}
+
+.fgroup{width:100%;max-width:320px;margin-bottom:14px;}
+.flabel{font-size:11px;font-weight:600;color:var(--muted2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px;display:block;}
+.finput,.fselect{width:100%;background:var(--card2);border:1.5px solid var(--border);border-radius:var(--r);
+  padding:11px 13px;color:var(--text);font-size:14px;outline:none;transition:.2s;}
+.finput:focus,.fselect:focus{border-color:var(--acc);}
+.fselect option{background:#1a2640;}
+
+.egrid{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;width:100%;max-width:320px;margin-bottom:16px;}
+.ebtn{background:var(--card2);border:2px solid var(--border);border-radius:10px;padding:7px 2px;
+  font-size:22px;text-align:center;cursor:pointer;transition:.2s;}
+.ebtn.sel{border-color:var(--acc);background:rgba(22,199,132,.1);}
+
+.kit-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%;max-width:320px;margin-bottom:16px;}
+.kit-opt{height:44px;border-radius:10px;border:2px solid var(--border);cursor:pointer;transition:.2s;}
+.kit-opt.sel{border-color:#fff;box-shadow:0 0 10px rgba(255,255,255,.3);}
+
+.btn-main{width:100%;max-width:320px;background:linear-gradient(135deg,var(--acc),#0d9f6a);
+  border-radius:var(--r);padding:14px;color:#fff;font-size:17px;font-weight:700;
+  box-shadow:var(--glow);transition:.2s;margin-top:4px;}
+.btn-main:active{transform:scale(.97);}
+
+/* GENERIC */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:10px;}
+.card2{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:8px;}
+.sec-title{display:flex;align-items:center;gap:7px;margin-bottom:12px;}
+.sec-dot{width:5px;height:5px;border-radius:50%;background:var(--acc);flex-shrink:0;}
+.sec-lbl{font-size:11px;font-weight:700;color:var(--muted2);text-transform:uppercase;letter-spacing:.7px;}
+
+/* HOME */
+.hdr-band{border-radius:var(--r);padding:14px 16px;margin-bottom:10px;
+  background:linear-gradient(135deg,rgba(22,199,132,.12),rgba(59,130,246,.12));
+  border:1px solid rgba(22,199,132,.2);display:flex;align-items:center;justify-content:space-between;}
+.hdr-l .hl-lbl{font-size:10px;color:var(--acc);font-weight:700;text-transform:uppercase;letter-spacing:.5px;}
+.hdr-l .hl-nm{font-size:18px;font-weight:700;margin-top:2px;}
+.hdr-l .hl-sub{font-size:11px;color:var(--muted2);margin-top:2px;}
+.hdr-r{text-align:right;}
+.hdr-r .pos{font-size:36px;font-weight:700;color:var(--acc);line-height:1;font-family:'Bebas Neue',sans-serif;}
+.hdr-r .pos-lbl{font-size:10px;color:var(--muted);}
+
+.stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;}
+.stats4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px;}
+.sbox{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 6px;text-align:center;}
+.sbox .sv{font-size:18px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.sbox .sl{font-size:9px;color:var(--muted);text-transform:uppercase;margin-top:2px;}
+.sw .sv{color:var(--acc);}.sd .sv{color:var(--acc2);}.sl2 .sv{color:var(--red);}.sp .sv{color:var(--acc3);}
+
+.budget-card{border-radius:var(--r);padding:14px;margin-bottom:10px;
+  background:linear-gradient(135deg,rgba(245,158,11,.08),rgba(22,199,132,.08));
+  border:1px solid rgba(245,158,11,.2);display:flex;align-items:center;justify-content:space-between;}
+.bc-l .bc-lbl{font-size:10px;color:var(--acc2);font-weight:600;text-transform:uppercase;letter-spacing:.5px;}
+.bc-l .bc-val{font-size:24px;font-weight:700;color:var(--acc2);font-family:'Bebas Neue',sans-serif;margin-top:2px;}
+.bc-r{display:flex;flex-direction:column;gap:4px;align-items:flex-end;}
+.badge-sm{font-size:10px;padding:3px 8px;border-radius:20px;font-weight:600;}
+.badge-g{background:rgba(22,199,132,.15);color:var(--acc);border:1px solid rgba(22,199,132,.25);}
+.badge-r{background:rgba(239,68,68,.15);color:var(--red);border:1px solid rgba(239,68,68,.25);}
+.badge-b{background:rgba(59,130,246,.15);color:var(--acc3);border:1px solid rgba(59,130,246,.25);}
+
+/* MATCH CARD */
+.match-card{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:10px;}
+.mc-lbl{font-size:10px;color:var(--acc2);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;}
+.mc-vs{display:flex;align-items:center;justify-content:space-between;}
+.mc-team{flex:1;text-align:center;}
+.mc-ico{font-size:30px;margin-bottom:4px;}
+.mc-nm{font-size:12px;font-weight:600;}
+.mc-rat{font-size:10px;color:var(--muted);margin-top:2px;}
+.mc-sep{font-size:20px;color:var(--muted);padding:0 8px;font-family:'Bebas Neue',sans-serif;}
+.btn-match{width:100%;margin-top:10px;background:linear-gradient(135deg,var(--acc2),#c47c0b);
+  border-radius:10px;padding:11px;color:#000;font-size:15px;font-weight:700;transition:.2s;}
+.btn-match:active{transform:scale(.97);}
+.btn-match:disabled{opacity:.35;cursor:default;}
+.btn-train{width:100%;margin-top:6px;background:var(--card3);border:1px solid var(--border);
+  border-radius:10px;padding:10px;color:var(--text);font-size:13px;font-weight:600;transition:.2s;}
+.btn-train:active{transform:scale(.97);}
+.btn-train:disabled{opacity:.4;}
+
+/* RESULTS */
+.res-row{display:flex;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);}
+.res-row:last-child{border-bottom:none;}
+.rr-h{flex:1;font-size:12px;font-weight:500;}
+.rr-sc{font-size:13px;font-weight:700;padding:3px 8px;border-radius:7px;margin:0 6px;min-width:44px;text-align:center;font-family:'Bebas Neue',sans-serif;}
+.rsc-w{background:rgba(22,199,132,.12);color:var(--acc);}
+.rsc-d{background:rgba(245,158,11,.12);color:var(--acc2);}
+.rsc-l{background:rgba(239,68,68,.12);color:var(--red);}
+.rr-a{flex:1;text-align:right;font-size:12px;font-weight:500;}
+
+/* ENERGY BAR */
+.ebar-w{margin-top:8px;}
+.ebar-lbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px;}
+.ebar{height:5px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;}
+.ebar-f{height:100%;border-radius:3px;transition:width .5s;background:linear-gradient(90deg,var(--acc),var(--acc3));}
+
+/* EVENTS TICKER */
+.events-ticker{margin-bottom:10px;}
+.ev-item{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;background:var(--card2);
+  border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:.2s;}
+.ev-item:active{background:var(--card3);}
+.ev-ico{font-size:20px;flex-shrink:0;}
+.ev-body{flex:1;}
+.ev-title{font-size:13px;font-weight:600;}
+.ev-sub{font-size:11px;color:var(--muted2);margin-top:2px;}
+.ev-item.urgent{border-color:rgba(239,68,68,.3);background:rgba(239,68,68,.04);}
+.ev-item.good{border-color:rgba(22,199,132,.3);background:rgba(22,199,132,.04);}
+
+/* SQUAD */
+.pos-section{margin-bottom:14px;}
+.pos-hd{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;
+  margin-bottom:8px;padding:4px 8px;background:var(--card2);border-radius:7px;display:inline-block;}
+.pcard{display:flex;align-items:center;gap:10px;background:var(--card2);border:1px solid var(--border);
+  border-radius:11px;padding:10px 12px;margin-bottom:7px;cursor:pointer;transition:.2s;}
+.pcard:active{transform:scale(.98);}
+.pcard.injured{border-color:rgba(239,68,68,.3);background:rgba(239,68,68,.04);}
+.pcard.low-morale{border-color:rgba(245,158,11,.25);}
+.pc-av{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:13px;font-weight:700;flex-shrink:0;background:var(--card3);border:2px solid var(--border);}
+.pc-info{flex:1;min-width:0;}
+.pc-nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.pc-meta{font-size:10px;color:var(--muted);margin-top:2px;}
+.pc-bars{display:flex;gap:3px;margin-top:4px;}
+.mini-bar{height:3px;flex:1;border-radius:2px;background:rgba(255,255,255,.07);}
+.mini-bar-f{height:100%;border-radius:2px;transition:width .4s;}
+.mbe{background:var(--acc);}   /* energy */
+.mbm{background:var(--acc2);}  /* morale */
+.mbf{background:var(--acc3);}  /* form */
+.pc-right{text-align:right;flex-shrink:0;}
+.pc-rat{font-size:19px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.rat-top{color:var(--acc);}.rat-mid{color:var(--acc2);}.rat-low{color:var(--red);}
+.pc-pos-tag{font-size:9px;color:var(--muted);margin-top:2px;}
+
+/* HOCKEY LINES */
+.hockey-line{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);
+  padding:11px 13px;margin-bottom:8px;}
+.hl-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
+.hl-title{font-size:12px;font-weight:700;color:var(--acc3);}
+.hl-rating{font-size:11px;color:var(--muted);}
+.hl-players{display:flex;gap:6px;}
+.hl-slot{flex:1;background:var(--card3);border:1px solid var(--border);border-radius:8px;
+  padding:7px 4px;text-align:center;cursor:pointer;transition:.2s;}
+.hl-slot:active{background:rgba(22,199,132,.1);}
+.hl-slot .hsp{font-size:9px;color:var(--acc3);font-weight:700;text-transform:uppercase;}
+.hl-slot .hsn{font-size:10px;font-weight:600;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hl-slot .hsr{font-size:12px;font-weight:700;font-family:'Bebas Neue',sans-serif;margin-top:1px;}
+
+/* FORMATION FOOTBALL */
+.pitch{background:linear-gradient(180deg,rgba(22,199,132,.04),rgba(22,199,132,.01));
+  border:1px solid rgba(22,199,132,.1);border-radius:var(--r);padding:10px 8px;
+  min-height:160px;margin-bottom:10px;position:relative;overflow:hidden;}
+.pitch::before{content:'';position:absolute;inset:0;
+  background:repeating-linear-gradient(transparent,transparent 39px,rgba(22,199,132,.04) 40px);pointer-events:none;}
+.pitch-row{display:flex;justify-content:space-around;margin-bottom:8px;position:relative;z-index:1;}
+.pspot{display:flex;flex-direction:column;align-items:center;gap:2px;}
+.ps-ico{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:10px;font-weight:700;border:2px solid rgba(255,255,255,.15);background:var(--card2);
+  transition:.2s;position:relative;}
+.ps-ico.filled{background:var(--acc);border-color:var(--acc);color:#000;}
+.ps-ico.low-e{background:rgba(245,158,11,.8);border-color:var(--acc2);color:#000;}
+.ps-ico.injured{background:rgba(239,68,68,.7);border-color:var(--red);color:#fff;}
+.ps-nm{font-size:8px;color:var(--muted2);max-width:36px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+
+/* TRANSFERS */
+.filter-bar{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:12px;}
+.filter-bar::-webkit-scrollbar{display:none;}
+.ftag{background:var(--card2);border:1px solid var(--border);border-radius:20px;
+  padding:5px 12px;font-size:11px;font-weight:600;white-space:nowrap;transition:.2s;color:var(--muted2);}
+.ftag.on{background:var(--acc);border-color:var(--acc);color:#000;}
+
+.market-card{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);
+  padding:12px;margin-bottom:8px;}
+.mc2-top{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+.mc2-av{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:700;background:var(--card3);border:2px solid var(--border);flex-shrink:0;}
+.mc2-info{flex:1;}
+.mc2-nm{font-size:13px;font-weight:600;}
+.mc2-meta{font-size:10px;color:var(--muted);margin-top:2px;}
+.mc2-rat{font-size:22px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.mc2-bottom{display:flex;align-items:center;justify-content:space-between;}
+.mc2-price{font-size:14px;font-weight:700;color:var(--acc2);}
+.mc2-sal{font-size:10px;color:var(--muted);margin-top:2px;}
+.mc2-potential{font-size:10px;color:var(--acc3);}
+.btn-buy2{background:linear-gradient(135deg,var(--acc),#0d9f6a);border-radius:8px;
+  padding:7px 14px;font-size:11px;font-weight:700;color:#fff;transition:.2s;}
+.btn-buy2:active{transform:scale(.95);}
+.btn-buy2:disabled{opacity:.35;}
+.btn-loan{background:var(--card3);border:1px solid var(--border);border-radius:8px;
+  padding:7px 10px;font-size:11px;font-weight:600;color:var(--muted2);transition:.2s;}
+.btn-loan:active{transform:scale(.95);}
+
+/* STAFF */
+.staff-card{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);
+  padding:12px 14px;margin-bottom:8px;}
+.sc-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
+.sc-left{display:flex;align-items:center;gap:8px;}
+.sc-ico{font-size:22px;}
+.sc-info .sc-title{font-size:13px;font-weight:600;}
+.sc-info .sc-role{font-size:10px;color:var(--muted);margin-top:1px;}
+.sc-lvl{font-size:10px;padding:2px 8px;border-radius:20px;background:rgba(22,199,132,.12);
+  color:var(--acc);border:1px solid rgba(22,199,132,.2);font-weight:600;}
+.sc-bonus{font-size:11px;color:var(--muted2);margin-bottom:8px;}
+.sc-actions{display:flex;gap:6px;}
+.btn-hire{background:linear-gradient(135deg,var(--acc),#0d9f6a);border-radius:8px;
+  padding:7px 14px;font-size:11px;font-weight:700;color:#fff;transition:.2s;flex:1;}
+.btn-hire:active{transform:scale(.95);}
+.btn-hire:disabled{opacity:.4;}
+.btn-fire{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.2);border-radius:8px;
+  padding:7px 12px;font-size:11px;font-weight:600;color:var(--red);transition:.2s;}
+.btn-fire:active{transform:scale(.95);}
+.btn-upgrade2{background:var(--card3);border:1px solid var(--border);border-radius:8px;
+  padding:7px 12px;font-size:11px;font-weight:600;color:var(--text);transition:.2s;}
+.btn-upgrade2:active{transform:scale(.95);}
+
+/* INFRASTRUCTURE */
+.infra-card{background:var(--card2);border:1px solid var(--border);border-radius:var(--r);
+  padding:12px 14px;margin-bottom:8px;}
+.ic-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+.ic-title{display:flex;align-items:center;gap:7px;}
+.ic-ico{font-size:20px;}
+.ic-nm{font-size:13px;font-weight:600;}
+.ic-lvl-bar{height:6px;background:rgba(255,255,255,.07);border-radius:3px;overflow:hidden;margin-bottom:8px;}
+.ic-lvl-fill{height:100%;background:linear-gradient(90deg,var(--acc3),var(--acc));border-radius:3px;transition:width .5s;}
+.ic-bonus{font-size:11px;color:var(--muted2);}
+.ic-cost{font-size:13px;font-weight:600;color:var(--acc2);}
+.btn-upgrade3{background:linear-gradient(135deg,var(--acc3),#2563eb);border-radius:8px;
+  padding:7px 14px;font-size:11px;font-weight:700;color:#fff;transition:.2s;}
+.btn-upgrade3:active{transform:scale(.95);}
+.btn-upgrade3:disabled{opacity:.35;}
+
+/* FINANCE */
+.fin-big{background:var(--card);border:1px solid var(--border);border-radius:var(--r);
+  padding:16px;margin-bottom:10px;text-align:center;}
+.fin-lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;}
+.fin-val{font-size:30px;font-weight:700;font-family:'Bebas Neue',sans-serif;color:var(--acc2);}
+.fin-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;}
+.fbox{background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:11px;text-align:center;}
+.fbox .fl{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px;}
+.fbox .fv{font-size:18px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.fi{.fv{color:var(--acc);}}.fe{.fv{color:var(--red);}}.fi .fv{color:var(--acc);}.fe .fv{color:var(--red);}
+
+.income-row{display:flex;align-items:center;justify-content:space-between;
+  padding:8px 0;border-bottom:1px solid var(--border);}
+.income-row:last-child{border-bottom:none;}
+.ir-nm{font-size:12px;color:var(--muted2);}
+.ir-val{font-size:13px;font-weight:600;}
+.pos-c{color:var(--acc);}.neg-c{color:var(--red);}
+
+.sponsor-card2{background:linear-gradient(135deg,rgba(245,158,11,.08),rgba(59,130,246,.06));
+  border:1px solid rgba(245,158,11,.2);border-radius:11px;padding:12px;margin-bottom:7px;}
+.sp2-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;}
+.sp2-nm{font-size:13px;font-weight:600;}
+.sp2-val{font-size:11px;color:var(--acc2);}
+.sp2-detail{font-size:10px;color:var(--muted);}
+.btn-sign2{background:linear-gradient(135deg,var(--acc2),#c47c0b);border-radius:8px;
+  padding:6px 13px;font-size:11px;font-weight:700;color:#000;transition:.2s;}
+.btn-sign2:disabled{opacity:.35;}
+.btn-sign2:active{transform:scale(.95);}
+
+/* TABLE */
+.tbl-hd{display:grid;grid-template-columns:26px 1fr 26px 26px 26px 28px 38px;
+  gap:3px;padding:6px 8px;font-size:9px;color:var(--muted);font-weight:700;
+  text-transform:uppercase;letter-spacing:.4px;background:var(--card2);border-radius:9px;margin-bottom:4px;}
+.tbl-row{display:grid;grid-template-columns:26px 1fr 26px 26px 26px 28px 38px;
+  gap:3px;padding:8px 8px;border-bottom:1px solid var(--border);align-items:center;transition:.15s;}
+.tbl-row:last-child{border-bottom:none;}
+.tbl-row.me{background:rgba(22,199,132,.06);border-radius:8px;border-bottom:none;margin:2px 0;}
+.tbl-row.promo{border-left:3px solid var(--acc);}
+.tbl-row.rel{border-left:3px solid var(--red);}
+.tr-pos2{font-size:11px;font-weight:700;text-align:center;color:var(--muted);}
+.tr-pos2.g{color:var(--acc2);}.tr-pos2.s{color:var(--muted2);}.tr-pos2.b{color:var(--acc3);}
+.tr-club2{display:flex;align-items:center;gap:5px;min-width:0;}
+.tr-ico2{font-size:13px;flex-shrink:0;}
+.tr-nm2{font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tr-st{font-size:11px;text-align:center;color:var(--muted2);}
+.tr-gd{font-size:10px;text-align:center;color:var(--muted);}
+.tr-pts2{font-size:13px;font-weight:700;text-align:right;font-family:'Bebas Neue',sans-serif;}
+
+/* MATCH OVERLAY */
+#match-ov{display:none;position:fixed;inset:0;z-index:300;
+  background:rgba(0,0,0,.94);backdrop-filter:blur(10px);
+  flex-direction:column;align-items:center;justify-content:center;padding:16px;}
+#match-ov.on{display:flex;}
+.mo-h{font-size:22px;font-weight:700;text-align:center;margin-bottom:16px;font-family:'Bebas Neue',sans-serif;letter-spacing:1px;}
+.mo-sc-row{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
+.mo-team2{flex:1;text-align:center;}
+.mo-team2 .mtico{font-size:34px;}
+.mo-team2 .mtnm{font-size:12px;font-weight:600;margin-top:4px;}
+.mo-score2{font-size:54px;font-weight:700;font-family:'Bebas Neue',sans-serif;color:var(--acc);min-width:70px;text-align:center;letter-spacing:2px;}
+.mo-prog{width:100%;max-width:340px;margin-bottom:12px;}
+.mo-bar2{height:5px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;}
+.mo-fill2{height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc));border-radius:3px;transition:width .3s;}
+.mo-min{font-size:11px;color:var(--muted);text-align:center;margin-top:4px;}
+.mo-log{width:100%;max-width:340px;max-height:180px;overflow-y:auto;
+  background:var(--card);border:1px solid var(--border);border-radius:var(--r);
+  padding:10px;margin-bottom:14px;}
+.mo-ev{display:flex;align-items:center;gap:7px;padding:4px 0;border-bottom:1px solid var(--border);font-size:11px;animation:fadeIn .3s;}
+.mo-ev:last-child{border-bottom:none;}
+.mo-ev-min{font-weight:700;color:var(--muted);min-width:24px;font-family:'Bebas Neue',sans-serif;}
+.mo-ev-ico{font-size:15px;}
+.mo-stats-row{display:flex;gap:10px;width:100%;max-width:340px;margin-bottom:14px;}
+.mo-stat-box{flex:1;background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center;}
+.mo-stat-box .msv{font-size:16px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.mo-stat-box .msl{font-size:9px;color:var(--muted);text-transform:uppercase;}
+.btn-dismiss2{background:linear-gradient(135deg,var(--acc),#0d9f6a);border-radius:var(--r);
+  padding:13px 44px;font-size:16px;font-weight:700;color:#fff;transition:.2s;display:none;}
+.btn-dismiss2.show{display:block;}
+.btn-dismiss2:active{transform:scale(.96);}
+
+/* PLAYER MODAL */
+#player-modal{display:none;position:fixed;inset:0;z-index:250;
+  background:rgba(0,0,0,.85);backdrop-filter:blur(8px);
+  align-items:flex-end;padding:8px;}
+#player-modal.on{display:flex;}
+.pm-sheet{background:var(--card);border:1px solid var(--border);border-radius:16px;
+  padding:16px;width:100%;max-height:80vh;overflow-y:auto;}
+.pm-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+.pm-title{font-size:16px;font-weight:700;}
+.btn-close-modal{background:var(--card2);border:1px solid var(--border);border-radius:50%;
+  width:30px;height:30px;display:flex;align-items:center;justify-content:center;font-size:16px;}
+.pm-stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px;}
+.pm-stat{background:var(--card2);border-radius:9px;padding:9px;text-align:center;}
+.pm-stat .psv{font-size:18px;font-weight:700;font-family:'Bebas Neue',sans-serif;}
+.pm-stat .psl{font-size:9px;color:var(--muted);}
+.pm-actions{display:flex;flex-direction:column;gap:7px;}
+.btn-action{width:100%;padding:11px;border-radius:10px;font-size:13px;font-weight:600;transition:.2s;}
+.btn-action:active{transform:scale(.97);}
+.ba-green{background:linear-gradient(135deg,var(--acc),#0d9f6a);color:#fff;}
+.ba-blue{background:rgba(59,130,246,.15);border:1px solid rgba(59,130,246,.25);color:var(--acc3);}
+.ba-red{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.2);color:var(--red);}
+.ba-gray{background:var(--card2);border:1px solid var(--border);color:var(--text);}
+
+/* EVENT MODAL */
+#ev-modal{display:none;position:fixed;inset:0;z-index:250;
+  background:rgba(0,0,0,.85);backdrop-filter:blur(8px);
+  align-items:center;justify-content:center;padding:16px;}
+#ev-modal.on{display:flex;}
+.ev-sheet{background:var(--card);border:1px solid var(--border);border-radius:16px;
+  padding:20px;width:100%;max-width:340px;text-align:center;}
+.ev-sheet-ico{font-size:48px;margin-bottom:10px;}
+.ev-sheet-title{font-size:18px;font-weight:700;margin-bottom:8px;}
+.ev-sheet-body{font-size:13px;color:var(--muted2);line-height:1.6;margin-bottom:16px;}
+.ev-choices{display:flex;flex-direction:column;gap:8px;}
+.ev-choice{padding:12px;border-radius:11px;font-size:13px;font-weight:600;transition:.2s;text-align:left;}
+.ev-choice:active{transform:scale(.98);}
+.ec-green{background:rgba(22,199,132,.12);border:1px solid rgba(22,199,132,.25);color:var(--acc);}
+.ec-blue{background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.25);color:var(--acc3);}
+.ec-red{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.2);color:var(--red);}
+
+/* TOAST */
+#toast{position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));left:50%;
+  transform:translateX(-50%) translateY(16px);
+  background:rgba(20,30,48,.97);border:1px solid var(--border);border-radius:10px;
+  padding:9px 18px;font-size:12px;font-weight:600;color:var(--text);
+  opacity:0;transition:all .3s;pointer-events:none;white-space:nowrap;z-index:400;max-width:90vw;}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+/* PROMO BANNER */
+.promo-banner{display:none;background:linear-gradient(135deg,rgba(22,199,132,.15),rgba(245,158,11,.1));
+  border:1px solid rgba(22,199,132,.3);border-radius:var(--r);padding:16px;
+  text-align:center;margin-bottom:10px;animation:fadeIn .5s;}
+.promo-banner.show{display:block;}
+.pb-ico{font-size:40px;margin-bottom:6px;}
+.pb-title{font-size:20px;font-weight:700;color:var(--acc);font-family:'Bebas Neue',sans-serif;letter-spacing:1px;}
+.pb-sub{font-size:12px;color:var(--muted2);margin-top:4px;}
+
+/* ── LINEUP SELECTION ── */
+.pspot, .hl-slot { cursor:pointer; transition:.2s; }
+.pspot:hover .ps-ico { border-color:rgba(22,199,132,.6); transform:scale(1.08); }
+.hl-slot:hover { border-color:rgba(22,199,132,.5)!important; background:rgba(22,199,132,.05); }
+.pspot.selected .ps-ico { border-color:#16c784!important; box-shadow:0 0 12px rgba(22,199,132,.5); }
+.hl-slot.selected { border-color:#16c784!important; background:rgba(22,199,132,.1)!important; }
+.swap-modal { position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.75);display:flex;align-items:flex-end;opacity:0;pointer-events:none;transition:.25s; }
+.swap-modal.on { opacity:1;pointer-events:all; }
+.swap-sheet { background:#0f1624;border-top:1px solid rgba(255,255,255,.08);border-radius:18px 18px 0 0;padding:16px 16px 32px;width:100%;max-height:70vh;overflow-y:auto;transform:translateY(30px);transition:.25s; }
+.swap-modal.on .swap-sheet { transform:none; }
+.swap-title { font-size:13px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.6px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center; }
+.swap-title span { color:#16c784; }
+.swap-player-row { display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;transition:.15s;border:1px solid transparent; }
+.swap-player-row:hover { background:rgba(22,199,132,.07);border-color:rgba(22,199,132,.2); }
+.swap-player-row.cur-slot { background:rgba(59,130,246,.07);border-color:rgba(59,130,246,.2); }
+.swap-av { width:38px;height:38px;border-radius:50%;background:#1a2640;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;flex-shrink:0; }
+.swap-info { flex:1; }
+.swap-nm { font-size:14px;font-weight:600; }
+.swap-meta { font-size:11px;color:#64748b;margin-top:1px; }
+.swap-rat { font-size:20px;font-weight:700;font-family:'Bebas Neue',sans-serif; }
+.swap-empty { padding:10px;border-radius:10px;cursor:pointer;transition:.15s;border:1px dashed rgba(255,255,255,.1);text-align:center;color:#64748b;font-size:13px; }
+.swap-empty:hover { border-color:rgba(239,68,68,.4);color:#ef4444; }
+
+</style>
+</head>
+<body>
+<!-- SETUP -->
+<div id="screen-setup" class="screen active">
+  <div class="setup-logo" id="su-logo">⚽</div>
+  <div class="setup-h bebas">Спорт Менеджер</div>
+  <div class="setup-sub">Начни с молодёжки — выйди в топ-лигу.<br>Настоящий путь спортивного директора.</div>
+
+  <div class="sport-row">
+    <div class="sport-opt sel" id="so-f" onclick="selSport('football',this)">
+      <div class="so-ico">⚽</div><div class="so-lbl">Футбол</div>
+    </div>
+    <div class="sport-opt" id="so-h" onclick="selSport('hockey',this)">
+      <div class="so-ico">🏒</div><div class="so-lbl">Хоккей</div>
+    </div>
+  </div>
+
+  <div class="fgroup">
+    <label class="flabel">Название клуба (1–2 слова)</label>
+    <input id="in-name" class="finput" placeholder="FC Феникс" maxlength="16">
+  </div>
+  <div class="fgroup">
+    <label class="flabel">Страна / Регион</label>
+    <select id="in-country" class="fselect">
+      <option>Россия</option><option>Казахстан</option><option>Беларусь</option>
+      <option>Украина</option><option>Германия</option><option>Испания</option>
+      <option>Франция</option><option>Польша</option><option>Швеция</option>
+      <option>Финляндия</option><option>Канада</option><option>США</option>
+    </select>
+  </div>
+  <div class="fgroup">
+    <label class="flabel">Эмблема</label>
+    <div class="egrid" id="egrid"></div>
+  </div>
+  <div class="fgroup">
+    <label class="flabel">Цвет формы</label>
+    <div class="kit-row" id="kit-row"></div>
+  </div>
+  <div class="fgroup">
+    <label class="flabel">Тактика</label>
+    <select id="in-tactic" class="fselect">
+      <option value="442">4-4-2 Классика</option>
+      <option value="433">4-3-3 Атака</option>
+      <option value="532">5-3-2 Защита</option>
+      <option value="352">3-5-2 Прессинг</option>
+      <option value="541">5-4-1 Контратака</option>
+    </select>
+  </div>
+  <button class="btn-main" onclick="createClub()">🚀 Основать клуб</button>
+</div>
+
+<!-- HOME -->
+<div id="screen-home" class="screen">
+  <div id="promo-banner" class="promo-banner">
+    <div class="pb-ico" id="pb-ico">🏆</div>
+    <div class="pb-title" id="pb-title">ПОВЫШЕНИЕ!</div>
+    <div class="pb-sub" id="pb-sub">Добро пожаловать в новый дивизион!</div>
+  </div>
+  <div class="hdr-band">
+    <div class="hdr-l">
+      <div class="hl-lbl" id="h-league-lbl">Лига</div>
+      <div class="hl-nm" id="h-league-nm">—</div>
+      <div class="hl-sub" id="h-tour">Тур 1 · Сезон 1</div>
+    </div>
+    <div class="hdr-r">
+      <div class="pos" id="h-pos">—</div>
+      <div class="pos-lbl">место</div>
+    </div>
+  </div>
+  <div class="stats4">
+    <div class="sbox sw"><div class="sv" id="s-w">0</div><div class="sl">Победы</div></div>
+    <div class="sbox sd"><div class="sv" id="s-d">0</div><div class="sl">Ничьи</div></div>
+    <div class="sbox sl2"><div class="sv" id="s-l">0</div><div class="sl">Пораж.</div></div>
+    <div class="sbox sp"><div class="sv" id="s-p">0</div><div class="sl">Очки</div></div>
+  </div>
+  <div class="budget-card">
+    <div class="bc-l">
+      <div class="bc-lbl">💰 Бюджет</div>
+      <div class="bc-val" id="h-budget">₽30 000</div>
+    </div>
+    <div class="bc-r">
+      <div class="badge-sm badge-g" id="h-inc-badge">+₽0/матч</div>
+      <div class="badge-sm badge-r" id="h-sal-badge">-₽0/мес</div>
+      <div class="badge-sm badge-b" id="h-fame">👥 Фанаты: 0</div>
+    </div>
+  </div>
+  <div id="events-ticker" class="events-ticker"></div>
+  <div class="match-card">
+    <div class="mc-lbl" id="mc-lbl">⚡ Следующий матч</div>
+    <div class="mc-vs">
+      <div class="mc-team" style="text-align:left">
+        <div class="mc-ico" id="mc-h-ico">⚽</div>
+        <div class="mc-nm" id="mc-h-nm">—</div>
+        <div class="mc-rat" id="mc-h-rat">★ —</div>
+      </div>
+      <div class="mc-sep">VS</div>
+      <div class="mc-team" style="text-align:right">
+        <div class="mc-ico" id="mc-a-ico">⚽</div>
+        <div class="mc-nm" id="mc-a-nm">—</div>
+        <div class="mc-rat" id="mc-a-rat">★ —</div>
+      </div>
+    </div>
+    <div class="ebar-w">
+      <div class="ebar-lbl"><span>⚡ Энергия команды</span><span id="h-energy">100%</span></div>
+      <div class="ebar"><div class="ebar-f" id="h-ebar" style="width:100%"></div></div>
+    </div>
+    <button class="btn-match" id="btn-play" onclick="startMatch()">▶ Играть матч</button>
+    <button class="btn-train" id="btn-train" onclick="doTraining()">🏋️ Тренировка (+энергия, +форма)</button>
+  </div>
+  <div id="results-block" style="display:none">
+    <div class="card">
+      <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl">Последние матчи</span></div>
+      <div id="results-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- SQUAD -->
+<div id="screen-squad" class="screen">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+    <div class="sec-title" style="margin-bottom:0"><span class="sec-dot"></span><span class="sec-lbl">Состав</span></div>
+    <select id="tactic-select" class="fselect" style="width:auto;font-size:12px;padding:6px 10px;" onchange="changeTactic(this.value)">
+      <option value="442">4-4-2</option><option value="433">4-3-3</option>
+      <option value="532">5-3-2</option><option value="352">3-5-2</option><option value="541">5-4-1</option>
+    </select>
+  </div>
+  <div id="pitch-view"></div>
+  <div id="hockey-lines" style="display:none"></div>
+  <div id="squad-list"></div>
+</div>
+
+<!-- TABLE -->
+<div id="screen-table" class="screen">
+  <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl" id="tbl-title">Турнирная таблица</span></div>
+  <div class="tbl-hd"><div>#</div><div>Клуб</div><div>И</div><div>В</div><div>П</div><div>Р.М.</div><div>Очки</div></div>
+  <div id="tbl-body"></div>
+  <div class="card" style="margin-top:12px;">
+    <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl">Кубок</span></div>
+    <div id="cup-info" style="font-size:12px;color:var(--muted2);">Кубок доступен с Региональной лиги</div>
+  </div>
+</div>
+
+<!-- TRANSFERS -->
+<div id="screen-transfers" class="screen">
+  <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl">Трансферный рынок</span></div>
+  <div class="filter-bar">
+    <div class="ftag on" onclick="filterT('all',this)">Все</div>
+    <div class="ftag" onclick="filterT('gk',this)">ВРТ</div>
+    <div class="ftag" onclick="filterT('def',this)">ЗАЩ</div>
+    <div class="ftag" onclick="filterT('mid',this)">ПЗ</div>
+    <div class="ftag" onclick="filterT('att',this)">НАП</div>
+    <div class="ftag" onclick="filterT('youth',this)">🌟 Молодёжь</div>
+  </div>
+  <div id="transfer-list"></div>
+</div>
+
+<!-- STAFF+INFRA -->
+<div id="screen-staff" class="screen">
+  <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl">Тренерский штаб</span></div>
+  <div id="staff-list"></div>
+  <div class="sec-title" style="margin-top:14px;"><span class="sec-dot" style="background:var(--acc3)"></span><span class="sec-lbl">Инфраструктура</span></div>
+  <div id="infra-list"></div>
+</div>
+
+<!-- FINANCE -->
+<div id="screen-finance" class="screen">
+  <div class="fin-big">
+    <div class="fin-lbl">💰 Бюджет клуба</div>
+    <div class="fin-val" id="fin-budget">₽0</div>
+  </div>
+  <div class="fin-row2">
+    <div class="fbox fi"><div class="fl">Доход/матч</div><div class="fv" id="fin-inc">₽0</div></div>
+    <div class="fbox fe"><div class="fl">Расходы/мес</div><div class="fv" id="fin-exp">₽0</div></div>
+  </div>
+  <div class="fin-row2">
+    <div class="fbox"><div class="fl">Стоимость клуба</div><div class="fv" style="color:var(--purple)" id="fin-val2">₽0</div></div>
+    <div class="fbox"><div class="fl">👥 Фанаты</div><div class="fv" style="color:var(--acc3)" id="fin-fans">0</div></div>
+  </div>
+  <div class="card">
+    <div class="sec-title"><span class="sec-dot"></span><span class="sec-lbl">Доходы и расходы</span></div>
+    <div id="income-list"></div>
+  </div>
+  <div class="card">
+    <div class="sec-title"><span class="sec-dot" style="background:var(--acc2)"></span><span class="sec-lbl">Спонсоры</span></div>
+    <div id="sponsor-list"></div>
+  </div>
+</div>
+
+<!-- NAV -->
+<div id="nav">
+  <button class="nb on" data-tab="home" onclick="goTo('home',this)"><span class="ni">🏠</span>Главная</button>
+  <button class="nb" data-tab="squad" onclick="goTo('squad',this)"><span class="ni">👥</span>Состав</button>
+  <button class="nb" data-tab="table" onclick="goTo('table',this)"><span class="ni">📊</span>Таблица</button>
+  <button class="nb" data-tab="transfers" onclick="goTo('transfers',this)"><span class="ni">🔄</span>Трансферы</button>
+  <button class="nb" data-tab="staff" onclick="goTo('staff',this)"><span class="ni">🎓</span>Штаб</button>
+  <button class="nb" data-tab="finance" onclick="goTo('finance',this)"><span class="ni">💰</span>Финансы</button>
+</div>
+
+<!-- MATCH OVERLAY -->
+<div id="match-ov">
+  <div class="mo-h" id="mo-title">🏟 МАТЧ!</div>
+  <div class="mo-sc-row">
+    <div class="mo-team2"><div class="mtico" id="mo-h-ico">⚽</div><div class="mtnm" id="mo-h-nm">—</div></div>
+    <div class="mo-score2" id="mo-score">0:0</div>
+    <div class="mo-team2"><div class="mtico" id="mo-a-ico">⚽</div><div class="mtnm" id="mo-a-nm">—</div></div>
+  </div>
+  <div class="mo-prog">
+    <div class="mo-bar2"><div class="mo-fill2" id="mo-fill" style="width:0%"></div></div>
+    <div class="mo-min" id="mo-min">0'</div>
+  </div>
+  <div class="mo-log" id="mo-log"></div>
+  <div class="mo-stats-row" id="mo-stats-row" style="display:none">
+    <div class="mo-stat-box"><div class="msv" id="ms-shots">0</div><div class="msl">Удары</div></div>
+    <div class="mo-stat-box"><div class="msv" id="ms-poss">0%</div><div class="msl">Владение</div></div>
+    <div class="mo-stat-box"><div class="msv" id="ms-corners">0</div><div class="msl">Угловые</div></div>
+  </div>
+  <button class="btn-dismiss2" id="btn-dismiss" onclick="dismissMatch()">✅ Продолжить</button>
+</div>
+
+<!-- PLAYER MODAL -->
+<div id="player-modal">
+  <div class="pm-sheet">
+    <div class="pm-hd">
+      <div class="pm-title" id="pm-title">Игрок</div>
+      <button class="btn-close-modal" onclick="closeModal('player-modal')">✕</button>
+    </div>
+    <div class="pm-stats" id="pm-stats"></div>
+    <div class="pm-actions" id="pm-actions"></div>
+  </div>
+</div>
+
+<!-- EVENT MODAL -->
+<div id="ev-modal">
+  <div class="ev-sheet">
+    <div class="ev-sheet-ico" id="em-ico">📰</div>
+    <div class="ev-sheet-title" id="em-title">Событие</div>
+    <div class="ev-sheet-body" id="em-body">—</div>
+    <div class="ev-choices" id="em-choices"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ── TG INIT ──
+const tg = window.Telegram?.WebApp;
+if(tg){tg.ready();tg.expand();tg.setHeaderColor('#080d18');tg.setBackgroundColor('#080d18');}
+
+// ── CONSTANTS ──
+const KIT_COLORS = [
+  'linear-gradient(135deg,#1e3a5f,#3b82f6)',
+  'linear-gradient(135deg,#1f1f1f,#ef4444)',
+  'linear-gradient(135deg,#064e3b,#16c784)',
+  'linear-gradient(135deg,#2d1b69,#8b5cf6)',
+  'linear-gradient(135deg,#7c2d12,#f59e0b)',
+  'linear-gradient(135deg,#1e1e2e,#ec4899)',
+  'linear-gradient(135deg,#0f2027,#fff)',
+  'linear-gradient(135deg,#b45309,#fef3c7)',
+];
+const EMOJIS_F = ['🦁','🐯','🦅','🔥','⚡','🌟','🐉','🦊','🦈','💎','🐺','🦬','🏔','🌊','⚔️'];
+const EMOJIS_H = ['🐻','❄️','🦁','⚡','🐺','🏔','🦅','🌟','💎','🔱','⚔️','🦈','🐯','🌊','❄️'];
+const NAMES_F = ['Алексей Морозов','Денис Петров','Иван Козлов','Михаил Новиков','Артём Волков','Кирилл Соколов','Андрей Фёдоров','Максим Зайцев','Сергей Крылов','Роман Борисов','Виктор Громов','Дмитрий Степанов','Олег Тарасов','Тимур Белов','Руслан Ломов','Ренат Орлов','Вадим Жуков','Константин Макаров','Илья Смирнов','Пётр Лебедев'];
+const NAMES_H = ['Никита Ковалёв','Алексей Яшин','Сергей Федоров','Павел Буре','Илья Ковальчук','Александр Овечкин','Евгений Малкин','Никита Кучеров','Артём Панарин','Андрей Свечников','Кирилл Капризов','Владислав Третьяк','Николай Жердев','Алексей Жамнов','Пётр Воробьёв','Денис Кокарев','Роман Кислов','Максим Балмин','Дмитрий Ёлкин','Иван Федотов'];
+
+const TEAM_NAMES_F = ['Локомотив','Динамо','Спартак','Зенит','ЦСКА','Рубин','Краснодар','Урал','Ростов','Тосно','Торпедо','Химки','Арсенал','Нижний Н.','Факел'];
+const TEAM_NAMES_H = ['Авангард','Металлург','СКА','Ак Барс','Динамо','Локомотив','Торпедо','Трактор','Амур','Адмирал','Куньлунь','Барыс','Сибирь','Витязь','Автомобилист'];
+
+// ── TIERS ──
+const TIERS = {
+  football:[
+    {name:'Молодёжка университета',league:'Студенческий турнир',maxBudget:30000,oppRange:[22,38],income:800,salaryMult:1,promAt:2,teams:8},
+    {name:'Студенческий клуб',league:'Студенческая лига',maxBudget:80000,oppRange:[30,46],income:1800,salaryMult:1.2,promAt:2,teams:10},
+    {name:'Любительский клуб',league:'Любительская лига',maxBudget:200000,oppRange:[40,55],income:4000,salaryMult:1.5,promAt:2,teams:10},
+    {name:'Региональная лига',league:'Региональная лига',maxBudget:600000,oppRange:[50,64],income:10000,salaryMult:2,promAt:2,teams:12},
+    {name:'Вторая лига',league:'Вторая лига',maxBudget:2000000,oppRange:[60,73],income:28000,salaryMult:3,promAt:2,teams:14},
+    {name:'Первая лига',league:'Первая лига',maxBudget:8000000,oppRange:[70,81],income:75000,salaryMult:5,promAt:2,teams:14},
+    {name:'Премьер-лига',league:'Премьер-лига',maxBudget:30000000,oppRange:[78,89],income:200000,salaryMult:10,promAt:1,teams:16},
+    {name:'Еврокубки',league:'Лига Чемпионов',maxBudget:100000000,oppRange:[86,97],income:600000,salaryMult:20,promAt:1,teams:16},
+  ],
+  hockey:[
+    {name:'Студенческая команда',league:'Студенческий турнир',maxBudget:30000,oppRange:[20,36],income:600,salaryMult:1,promAt:2,teams:8},
+    {name:'Молодёжная команда',league:'МХЛ Молодёжная',maxBudget:100000,oppRange:[30,46],income:1500,salaryMult:1.3,promAt:2,teams:10},
+    {name:'Любительский клуб',league:'Региональная лига',maxBudget:300000,oppRange:[42,56],income:3500,salaryMult:1.8,promAt:2,teams:10},
+    {name:'ВХЛ',league:'Высшая Хоккейная Лига',maxBudget:900000,oppRange:[54,68],income:12000,salaryMult:3,promAt:2,teams:12},
+    {name:'КХЛ — нижний дивизион',league:'КХЛ',maxBudget:4000000,oppRange:[65,78],income:40000,salaryMult:6,promAt:2,teams:14},
+    {name:'КХЛ — средний уровень',league:'КХЛ Элита',maxBudget:15000000,oppRange:[74,85],income:120000,salaryMult:12,promAt:2,teams:14},
+    {name:'КХЛ — топ',league:'КХЛ Плей-офф',maxBudget:50000000,oppRange:[82,92],income:300000,salaryMult:22,promAt:1,teams:16},
+    {name:'Мировой уровень',league:'Международный Кубок',maxBudget:150000000,oppRange:[90,99],income:1000000,salaryMult:40,promAt:1,teams:16},
+  ]
+};
+
+const STAFF_DEF = [
+  {id:'head',  ico:'🎓',name:'Главный тренер', role:'Управляет всем',bonuses:['Тактика','Мораль','Опыт роста'],baseCost:3000,upCost:5000,maxLv:5,salaryBase:800},
+  {id:'attack',ico:'⚽',name:'Тренер атаки',   role:'Атакующая мощь',bonuses:['Атака +5','Голы +'],baseCost:1500,upCost:3000,maxLv:5,salaryBase:400},
+  {id:'def',   ico:'🛡',name:'Тренер защиты',  role:'Крепкая оборона',bonuses:['Защита +5','Пропущенные -'],baseCost:1500,upCost:3000,maxLv:5,salaryBase:400},
+  {id:'fit',   ico:'💪',name:'Фитнес-тренер',  role:'Энергия и форма',bonuses:['Восстановление +20%','Энергия +'],baseCost:1000,upCost:2000,maxLv:5,salaryBase:300},
+  {id:'doc',   ico:'🏥',name:'Врач',            role:'Лечение травм',bonuses:['Травмы -50%','Лечение x2'],baseCost:1200,upCost:2500,maxLv:5,salaryBase:350},
+  {id:'scout', ico:'🔍',name:'Скаут',           role:'Поиск талантов',bonuses:['Потенциал виден','Скидка трансфер'],baseCost:800,upCost:1500,maxLv:5,salaryBase:250},
+  {id:'analyst',ico:'📊',name:'Аналитик',       role:'Тактический анализ',bonuses:['Точность прогноза','Тактика детали'],baseCost:2000,upCost:3500,maxLv:5,salaryBase:600},
+];
+const INFRA_DEF = [
+  {id:'stadium', ico:'🏟', name:'Стадион / Арена',   bonuses:['Вместимость +500','Доход билетов +'], maxLv:5, baseCost:5000, upCost:15000},
+  {id:'training',ico:'🏋️',name:'Тренировочная база', bonuses:['Скорость развития x1.3','Форма +'], maxLv:5, baseCost:3000, upCost:8000},
+  {id:'medical', ico:'🏥',name:'Медцентр',            bonuses:['Лечение ускорено','Травм меньше'], maxLv:5, baseCost:2000, upCost:5000},
+  {id:'office',  ico:'🏢',name:'Офис клуба',          bonuses:['Спонсоры лучше','Контракты +'], maxLv:5, baseCost:1500, upCost:4000},
+  {id:'locker',  ico:'🚿',name:'Раздевалки',          bonuses:['Мораль +5','Сплочённость +'], maxLv:5, baseCost:1000, upCost:2500},
+];
+const SPONSOR_DEF = [
+  {name:'Местный кафе',  pm:300,  dur:2, minTier:0, desc:'Небольшой местный спонсор'},
+  {name:'Спортмаг',      pm:800,  dur:3, minTier:0, desc:'Поставляет форму и инвентарь'},
+  {name:'Автосалон',     pm:2000, dur:3, minTier:1, desc:'Даёт клубный транспорт'},
+  {name:'Региональный банк',pm:5000,dur:2,minTier:2,desc:'Финансовый партнёр'},
+  {name:'Строительная компания',pm:12000,dur:2,minTier:3,desc:'Строят арену'},
+  {name:'Крупный холдинг',pm:35000,dur:2,minTier:4,desc:'Крупный инвестор'},
+  {name:'Национальный бренд',pm:100000,dur:1,minTier:5,desc:'Международная сделка'},
+  {name:'Платиновый партнёр',pm:400000,dur:1,minTier:6,desc:'Эксклюзивный контракт'},
+];
+
+// ── RANDOM EVENTS ──
+const EVENTS_POOL = [
+  {ico:'📰',title:'Федерация проводит проверку',body:'Инспекторы федерации нашли нарушения в документах клуба. Нужно решить вопрос.',choices:[
+    {txt:'Оплатить штраф (₽2000)',ico:'💸',cb:g=>{if(g.budget<2000){toast('❌ Нет денег');return false;}g.budget-=2000;return '₽2000 уплачены. Репутация сохранена.';},cls:'ec-red'},
+    {txt:'Нанять юриста (₽5000, +репутация)',ico:'⚖️',cb:g=>{if(g.budget<5000){toast('❌ Нет денег');return false;}g.budget-=5000;g.fans+=50;return 'Юрист решил вопрос. Репутация выросла!';},cls:'ec-blue'},
+    {txt:'Игнорировать (штраф больше)',ico:'🤷',cb:g=>{g.budget-=4000;return 'Проверка завершилась штрафом ₽4000.';},cls:'ec-red'},
+  ]},
+  {ico:'🗣',title:'Игрок требует повышение зарплаты',body:'Один из ключевых игроков требует повысить зарплату. Иначе попросит на трансфер.',choices:[
+    {txt:'Повысить зарплату (+₽500/мес)',ico:'💰',cb:g=>{const p=g.players[0];if(p){p.salary+=500;p.morale=Math.min(100,p.morale+20);}return 'Игрок доволен! Мораль выросла.';},cls:'ec-green'},
+    {txt:'Отказать (риск ухода)',ico:'❌',cb:g=>{const p=g.players[0];if(p){p.morale=Math.max(0,p.morale-30);}return 'Игрок недоволен. Мораль упала.';},cls:'ec-red'},
+    {txt:'Дать премию ₽3000',ico:'🎁',cb:g=>{if(g.budget<3000){toast('❌ Нет денег');return false;}g.budget-=3000;const p=g.players[0];if(p)p.morale=Math.min(100,p.morale+15);return 'Игрок получил премию. Ситуация стабилизирована.';},cls:'ec-blue'},
+  ]},
+  {ico:'🏥',title:'Травма игрока на тренировке',body:'Игрок получил травму и выбывает на 2-3 матча. Медцентр может ускорить лечение.',choices:[
+    {txt:'Лечить в медцентре',ico:'🏥',cb:g=>{const p=g.players.find(p=>!p.injured);if(p){p.injured=true;p.injuryTurns=2;}return 'Игрок на лечении 2 матча.';},cls:'ec-blue'},
+    {txt:'Срочная операция (₽5000)',ico:'⚡',cb:g=>{if(g.budget<5000){toast('❌ Нет денег');return false;}g.budget-=5000;return 'Срочная операция. Игрок выйдет через 1 матч.';},cls:'ec-red'},
+  ]},
+  {ico:'📺',title:'Интервью с тренером',body:'Журналисты просят комментарий после последней игры. Что скажешь?',choices:[
+    {txt:'Хвалить команду',ico:'👏',cb:g=>{g.fans+=100;g.players.forEach(p=>p.morale=Math.min(100,p.morale+5));return 'Хорошее интервью. Фанаты довольны!';},cls:'ec-green'},
+    {txt:'Критиковать соперника',ico:'😤',cb:g=>{g.fans+=50;return 'Пресс-конференция прошла успешно.';},cls:'ec-blue'},
+    {txt:'Объявить тактику на сезон',ico:'📋',cb:g=>{g.fans+=200;return 'Фанаты в восторге от планов!';},cls:'ec-green'},
+  ]},
+  {ico:'💸',title:'Выгодный спонсор',body:'Неожиданное предложение — компания хочет стать спонсором немедленно. Разовая выплата!',choices:[
+    {txt:'Принять ₽8000',ico:'💰',cb:g=>{g.budget+=8000;return 'Разовая выплата ₽8000 получена!';},cls:'ec-green'},
+    {txt:'Запросить больше',ico:'🤝',cb:g=>{if(Math.random()<0.5){g.budget+=15000;return 'Переговоры успешны! Получено ₽15000!';}else{return 'Переговоры сорвались. Упущена возможность.';}},cls:'ec-blue'},
+  ]},
+  {ico:'⚡',title:'Мотивационная речь',body:'Перед важным матчем тренер обращается к команде. Выбери стиль.',choices:[
+    {txt:'"Мы сделаем это!" (мораль +20)',ico:'🔥',cb:g=>{g.players.forEach(p=>p.morale=Math.min(100,p.morale+20));return 'Команда заряжена на победу!';},cls:'ec-green'},
+    {txt:'"Разберём ошибки" (форма +5)',ico:'📊',cb:g=>{g.players.forEach(p=>p.form=Math.min(100,p.form+5));return 'Детальный разбор помог игрокам.';},cls:'ec-blue'},
+    {txt:'"Каждый из вас — лучший" (всё +10)',ico:'🌟',cb:g=>{g.players.forEach(p=>{p.morale=Math.min(100,p.morale+10);p.form=Math.min(100,p.form+10);p.energy=Math.min(100,p.energy+10);});return 'Вдохновляющая речь! Всё выросло.';},cls:'ec-green'},
+  ]},
+  {ico:'🌧',title:'Плохая погода',body:'Поле размыло дождём. Матч может быть перенесён или сыгран в тяжёлых условиях.',choices:[
+    {txt:'Играть (риск травм)',ico:'⚽',cb:g=>{if(Math.random()<0.3){const p=g.players[Math.floor(Math.random()*g.players.length)];if(p&&!p.injured){p.injured=true;p.injuryTurns=1;}}return 'Матч сыгран. Условия были тяжёлыми.';},cls:'ec-blue'},
+    {txt:'Перенести матч',ico:'📅',cb:g=>{return 'Матч перенесён на сухую погоду.';},cls:'ec-green'},
+  ]},
+  // ── НОВЫЕ СОБЫТИЯ v3 ──
+  {ico:'🌟',title:'Вундеркинд пришёл сам',body:'17-летний парень с окраины пришёл на просмотр без агента. Говорит — рождён для спорта.',choices:[
+    {txt:'Взять бесплатно',ico:'✅',cb:g=>{g.players.push({name:'Ю.Талант',pos:g.sport==='football'?'att':'fw',rating:63,energy:100,morale:95,form:85,salary:500,contract:3,injured:false,injuryTurns:0,isYouth:true,age:17});return '🌟 Вундеркинд в составе! Смотрим как раскроется.';},cls:'ec-green'},
+    {txt:'Нет места сейчас',ico:'❌',cb:g=>{return 'Парень ушёл. Возможно зря...';},cls:'ec-red'},
+  ]},
+  {ico:'📱',title:'Ролик с тренировки вирусный',body:'Видео набрало 2 млн просмотров. Бренды уже пишут в директ.',choices:[
+    {txt:'Мерч-контракт (+₽6000)',ico:'👕',cb:g=>{g.budget+=6000;g.fans+=300;return 'Мерч продан моментально! ₽6000 в кассе, +300 фанатов.';},cls:'ec-green'},
+    {txt:'Интервью на ТВ (+фанаты)',ico:'📺',cb:g=>{g.fans+=600;return 'После интервью к клубу прикипело ещё 600 фанатов!';},cls:'ec-blue'},
+    {txt:'Ничего не делать',ico:'🤷',cb:g=>{g.fans+=100;return 'Хайп прошёл. Немного фанатов всё же прибавилось.';},cls:'ec-red'},
+  ]},
+  {ico:'🏆',title:'Товарищеский турнир выходные',body:'Три клуба зовут на мини-турнир. Главный приз ₽12 000 и медали для состава.',choices:[
+    {txt:'Участвовать!',ico:'⚽',cb:g=>{const win=Math.random()<0.4;if(win){g.budget+=12000;g.fans+=400;return '🏆 ПОБЕДА! +₽12 000 и +400 фанатов!';}else{g.fans+=150;g.players.forEach(p=>p.energy=Math.max(30,p.energy-10));return 'Вышли в полуфинале. Фанаты оценили участие +150.';}},cls:'ec-green'},
+    {txt:'Беречь силы',ico:'🛡',cb:g=>{g.players.forEach(p=>p.energy=Math.min(100,p.energy+8));return 'Отдохнули. Энергия всей команды +8.';},cls:'ec-blue'},
+  ]},
+  {ico:'🕵️',title:'Агент предлагает игрока со скидкой',body:'Агент звонит и говорит — его клиент хочет к вам. Рейтинг 74, но цена ниже рынка.',choices:[
+    {txt:'Купить за ₽8000',ico:'💰',cb:g=>{if(g.budget<8000){toast('❌ Нет денег');return false;}g.budget-=8000;g.players.push({name:'А.Агентский',pos:g.sport==='football'?'mid':'mid',rating:74,energy:90,morale:80,form:75,salary:2500,contract:2,injured:false,injuryTurns:0,age:24});return 'Игрок подписан за ₽8000! Хорошая сделка.';},cls:'ec-green'},
+    {txt:'Торговаться (₽5000)',ico:'🤝',cb:g=>{if(Math.random()<0.5){if(g.budget<5000){toast('❌ Нет денег');return false;}g.budget-=5000;g.players.push({name:'А.Агентский',pos:'mid',rating:74,energy:90,morale:80,form:75,salary:2500,contract:2,injured:false,injuryTurns:0,age:24});return '💪 Сторговали до ₽5000! Игрок наш.';}else return 'Агент обиделся и ушёл. Игрок подписал другой клуб.';},cls:'ec-blue'},
+    {txt:'Отказать',ico:'❌',cb:g=>{return 'Пропустили сделку. Бюджет сохранён.';},cls:'ec-red'},
+  ]},
+  {ico:'🎓',title:'Академия предлагает двух стажёров',body:'Два выпускника спортакадемии хотят работать. Оба бесплатно на первый месяц.',choices:[
+    {txt:'Стажёр атаки (форма нападения +5)',ico:'⚔️',cb:g=>{g.players.filter(p=>['att','fw','lw','rw'].includes(p.pos)).forEach(p=>p.form=Math.min(100,p.form+5));return 'Стажёр атаки улучшил форму нападающих!';},cls:'ec-green'},
+    {txt:'Стажёр физподготовки (энергия +10)',ico:'🏃',cb:g=>{g.players.forEach(p=>p.energy=Math.min(100,p.energy+10));return 'После занятий со стажёром вся команда бодрее!';},cls:'ec-blue'},
+  ]},
+  {ico:'🌩',title:'Драка в раздевалке!',body:'Капитан и лучший бомбардир не поделили мяч. Тренеру нужно принять решение.',choices:[
+    {txt:'Поговорить с обоими',ico:'🗣',cb:g=>{g.players.forEach(p=>p.morale=Math.max(55,Math.min(100,p.morale+5)));return 'Конфликт погашен. Мораль стабилизирована.';},cls:'ec-blue'},
+    {txt:'Оштрафовать обоих (₽2000 в кассу)',ico:'💸',cb:g=>{g.budget+=2000;g.players.forEach(p=>p.morale=Math.max(40,p.morale-10));return 'Штраф собран, но атмосфера напряжена. -10 мораль.';},cls:'ec-red'},
+    {txt:'Психолог команды (₽3000)',ico:'🧠',cb:g=>{if(g.budget<3000){toast('❌ Нет денег');return false;}g.budget-=3000;g.players.forEach(p=>{p.morale=Math.min(100,p.morale+15);p.form=Math.min(100,p.form+3);});return 'Психолог поработал. Мораль +15, форма +3!';},cls:'ec-green'},
+  ]},
+  {ico:'🏟',title:'Мэр города посещает стадион',body:'Высокий гость хочет посмотреть тренировку. Это шанс на финансирование!',choices:[
+    {txt:'Провести показательную тренировку',ico:'⚽',cb:g=>{if(Math.random()<0.6){g.budget+=15000;g.fans+=500;return '🎉 Мэр впечатлён! Выделено ₽15 000 и +500 фанатов!';}else{g.fans+=200;return 'Мэр посмотрел, похлопал. Фанаты +200, деньги — нет.';} },cls:'ec-green'},
+    {txt:'Попросить финансирование напрямую',ico:'💼',cb:g=>{if(Math.random()<0.35){g.budget+=25000;return '💰 Мэр подписал грант ₽25 000! Удача!';}else return 'Мэр вежливо отказал. Попробуем другой раз.';},cls:'ec-blue'},
+  ]},
+  {ico:'🤕',title:'Массовое недомогание в команде',body:'Похоже, всё дело в некачественной еде на сборах. 5 игроков плохо себя чувствуют.',choices:[
+    {txt:'Вызвать врача команды (₽2000)',ico:'🏥',cb:g=>{if(g.budget<2000){toast('❌ Нет денег');return false;}g.budget-=2000;return 'Врач помог. Игроки восстановятся к следующему матчу.';},cls:'ec-blue'},
+    {txt:'Дать отдых (пропустить тренировку)',ico:'🛏',cb:g=>{g.players.forEach(p=>p.energy=Math.min(100,p.energy+15));return 'Отдых помог. Энергия +15, но форма чуть просела.';},cls:'ec-green'},
+    {txt:'Играть через боль',ico:'😤',cb:g=>{const n=Math.floor(Math.random()*3)+1;for(let i=0;i<n;i++){const p=g.players[i];if(p&&!p.injured){p.injured=true;p.injuryTurns=1;}}return `😰 Сыграли, но ${n} игрок(а) получили травму.`;},cls:'ec-red'},
+  ]},
+  {ico:'💡',title:'Инновационная тактика',body:'Аналитик предлагает нестандартную схему с прессингом и быстрыми переходами.',choices:[
+    {txt:'Внедрить новую схему',ico:'📊',cb:g=>{if(Math.random()<0.55){g.players.forEach(p=>p.form=Math.min(100,p.form+8));return '📈 Новая тактика работает! Форма всей команды +8.';}else{g.players.forEach(p=>p.form=Math.max(40,p.form-5));return '📉 Игроки не поняли схему. Форма -5. Возвращаемся назад.';} },cls:'ec-blue'},
+    {txt:'Оставить старую тактику',ico:'🛡',cb:g=>{return 'Остались верны проверенной схеме.';},cls:'ec-green'},
+  ]},
+  {ico:'🎰',title:'Запрещённая ставка на матч',body:'Букмекер предлагает деньги за "нужный" результат. Это незаконно, но соблазнительно.',choices:[
+    {txt:'Отказать! Честная игра',ico:'✅',cb:g=>{g.fans+=300;return '👏 Клуб сохранил репутацию. Фанаты доверяют! +300.';},cls:'ec-green'},
+    {txt:'Взять деньги (риск дисквалификации)',ico:'💰',cb:g=>{if(Math.random()<0.5){g.budget+=20000;return '😅 Пронесло... пока. +₽20 000. Но это опасно.';}else{g.budget-=15000;g.fans-=500;return '🚨 СКАНДАЛ! Клуб оштрафован ₽15 000 и -500 фанатов!';} },cls:'ec-red'},
+  ]},
+  {ico:'🌍',title:'Международный скаут смотрит матч',body:'Скаут крупного клуба пришёл на ваш матч. Может забрать игрока, может и инвестировать.',choices:[
+    {txt:'Показать лучших игроков',ico:'⭐',cb:g=>{if(Math.random()<0.5){const p=g.players.sort((a,b)=>b.rating-a.rating)[0];const fee=p?p.salary*8:5000;g.budget+=fee;return `💼 Скаут купил ${p?p.name:'игрока'} за ₽${fee}! Клуб в плюсе.`;}else{g.fans+=250;return 'Скаут остался доволен уровнем. Клуб набирает известность +250.';} },cls:'ec-blue'},
+    {txt:'Попросить партнёрство',ico:'🤝',cb:g=>{g.budget+=10000;return '🌍 Международное партнёрство! +₽10 000 на развитие.';},cls:'ec-green'},
+  ]},
+  {ico:'🔥',title:'Игрок на пике формы',body:'Один из нападающих последние 3 тренировки показывает что-то невероятное.',choices:[
+    {txt:'Дать капитанскую повязку (+мораль всем)',ico:'🏅',cb:g=>{g.players.forEach(p=>p.morale=Math.min(100,p.morale+12));return '🏅 Новый капитан вдохновил команду! Мораль +12 всем.';},cls:'ec-green'},
+    {txt:'Увеличить нагрузку (рейтинг +3)',ico:'⚡',cb:g=>{const p=g.players.sort((a,b)=>b.form-a.form)[0];if(p){p.rating=Math.min(99,p.rating+3);p.energy=Math.max(40,p.energy-20);}return `💪 ${p?p.name:'Игрок'} вырос до рейтинга ${p?p.rating:0}! Но устал.`;},cls:'ec-blue'},
+    {txt:'Выставить на трансфер пока в цене',ico:'💰',cb:g=>{const p=g.players.sort((a,b)=>b.form-a.form)[0];if(p){const idx=g.players.indexOf(p);g.players.splice(idx,1);g.budget+=p.salary*12;return `💰 ${p.name} продан за ₽${p.salary*12}!`;}return 'Никого не нашли.';},cls:'ec-red'},
+  ]},
+];
+
+// ── POSITIONS ──
+const POS_F = {
+  '442':['GK','LB','CB','CB','RB','LM','CM','CM','RM','ST','ST'],
+  '433':['GK','LB','CB','CB','RB','CM','CM','CM','LW','ST','RW'],
+  '532':['GK','LB','CB','CB','CB','RB','CM','CM','CAM','ST','ST'],
+  '352':['GK','CB','CB','CB','LM','CM','CM','CM','RM','ST','ST'],
+  '541':['GK','LB','CB','CB','CB','RB','LM','CM','CM','RM','ST'],
+};
+const POS_H_LINE = {
+  line1:{pos:['GK','LD','RD','LW','C','RW'],label:'1-е звено'},
+  line2:{pos:['LW','C','RW'],label:'2-е звено'},
+  line3:{pos:['LW','C','RW'],label:'3-е звено'},
+  line4:{pos:['LW','C','RW'],label:'4-е звено'},
+};
+const POS_GRP = p => p==='GK'?'gk':['CB','LB','RB','LM','RM','LD','RD'].includes(p)?'def':['CM','CAM'].includes(p)?'mid':'att';
+const POS_LABEL = {GK:'ВРТ',LB:'ЛЗ',CB:'ЦЗ',RB:'ПЗ',LM:'ЛП',RM:'ПП',CM:'ЦП',CAM:'АП',LW:'ЛН',ST:'НП',RW:'ПН',C:'ЦН',LD:'ЛЗ',RD:'ПЗ'};
+
+let G = {};
+let curPlayer = null;
+let curMarketFilter = 'all';
+let marketPool = [];
+let pendingEvents = [];
+
+// ── UTILS ──
+const fmt = n => {
+  if(Math.abs(n)>=1000000)return(n/1000000).toFixed(1)+'M';
+  if(Math.abs(n)>=1000)return Math.round(n/1000)+'K';
+  return String(Math.round(n));
+};
+const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const rndName=(sport)=>{const a=sport==='football'?NAMES_F:NAMES_H;return a[rnd(0,a.length-1)];}
+const rndEmoji=(sport)=>{const a=sport==='football'?EMOJIS_F:EMOJIS_H;return a[rnd(0,a.length-1)];}
+const rndTeamName=(sport)=>{const a=sport==='football'?TEAM_NAMES_F:TEAM_NAMES_H;return a[rnd(0,a.length-1)];}
+const ratColor=r=>r>=70?'rat-top':r>=50?'rat-mid':'rat-low';
+
+// ── SAVE/LOAD ──
+function save(){try{localStorage.setItem('sm_v2',JSON.stringify(G));}catch(e){}}
+function load(){try{const s=localStorage.getItem('sm_v2');if(s){G=JSON.parse(s);return true;}}catch(e){}return false;}
+
+// ── SETUP RENDER ──
+let selSportVal='football', selEmojiVal='🦁', selKitIdx=0;
+
+function selSport(sport,el){
+  selSportVal=sport;
+  document.querySelectorAll('.sport-opt').forEach(x=>x.classList.remove('sel'));el.classList.add('sel');
+  document.getElementById('su-logo').textContent=sport==='football'?'⚽':'🏒';
+  document.getElementById('in-name').placeholder=sport==='football'?'FC Феникс':'HC Медведь';
+  renderEmojiGrid();
+}
+function renderEmojiGrid(){
+  const g=document.getElementById('egrid');g.innerHTML='';
+  const arr=selSportVal==='football'?EMOJIS_F:EMOJIS_H;
+  arr.forEach((e,i)=>{
+    const d=document.createElement('div');d.className='ebtn'+(i===0?' sel':'');d.textContent=e;
+    d.onclick=()=>{selEmojiVal=e;g.querySelectorAll('.ebtn').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');};
+    g.appendChild(d);
+  });
+  selEmojiVal=arr[0];
+}
+function renderKitRow(){
+  const r=document.getElementById('kit-row');r.innerHTML='';
+  KIT_COLORS.forEach((c,i)=>{
+    const d=document.createElement('div');d.className='kit-opt'+(i===0?' sel':'');
+    d.style.background=c;
+    d.onclick=()=>{selKitIdx=i;r.querySelectorAll('.kit-opt').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');};
+    r.appendChild(d);
+  });
+}
+
+// ── GENERATE STARTING SQUAD ──
+function genSquad(){
+  const tPos=selSportVal==='football'?POS_F['442']:Object.values(POS_H_LINE).flatMap(l=>l.pos);
+  return tPos.map(pos=>{
+    const names=selSportVal==='football'?NAMES_F:NAMES_H;
+    return {
+      id:Math.random().toString(36).slice(2,9),
+      name:names[rnd(0,names.length-1)],
+      pos,age:17+rnd(0,5),
+      rating:rnd(22,36),energy:rnd(70,90),
+      morale:rnd(60,80),form:rnd(45,65),
+      injured:false,injuryTurns:0,
+      salary:rnd(300,700),
+      potential:rnd(55,80),
+      contractSeasons:rnd(1,3),
+      goals:0,assists:0,
+    };
+  });
+}
+function genMarket(tier){
+  const t=TIERS[G.sport][Math.min(tier,7)];
+  const allPos=G.sport==='football'
+    ?['GK','LB','CB','CB','RB','CM','CM','CAM','LW','ST','RW']
+    :['GK','LD','RD','LW','C','RW','C'];
+  return Array.from({length:14},()=>{
+    const pos=allPos[rnd(0,allPos.length-1)];
+    const rat=rnd(t.oppRange[0]-5,t.oppRange[1]+10);
+    const nm=selSportVal==='football'?NAMES_F:NAMES_H;
+    return {
+      id:Math.random().toString(36).slice(2,9),
+      name:nm[rnd(0,nm.length-1)],pos,age:rnd(17,30),
+      rating:rat,energy:100,morale:80,form:70,
+      injured:false,injuryTurns:0,
+      salary:Math.floor(rat*rat*1.2+rnd(100,500)),
+      potential:Math.min(99,rat+rnd(5,25)),
+      price:Math.floor(rat*rat*rat*0.8+rnd(500,3000)*rat),
+      loanCost:Math.floor(rat*rat*0.3+rnd(100,800)*rat),
+      contractSeasons:rnd(1,4),
+      goals:0,assists:0,
+      isYouth:Math.random()<0.2,
+    };
+  });
+}
+function genTable(tier){
+  const cfg=TIERS[G.sport][Math.min(tier,7)];
+  const tNm=G.sport==='football'?TEAM_NAMES_F:TEAM_NAMES_H;
+  const pool=[...tNm].sort(()=>Math.random()-.5).slice(0,cfg.teams-1);
+  const rows=pool.map(nm=>({
+    name:nm,emoji:rndEmoji(G.sport),isMe:false,
+    P:0,W:0,D:0,L:0,GF:0,GA:0,pts:0,
+  }));
+  // Simulate some played games for opponents
+  rows.forEach(t=>{
+    const g=rnd(2,5);t.W=g;t.D=rnd(0,2);t.L=rnd(0,2);
+    t.P=t.W+t.D+t.L;t.GF=t.W*2+rnd(0,4);t.GA=t.L*2+rnd(0,3);t.pts=t.W*3+t.D;
+  });
+  rows.push({name:G.clubName,emoji:G.clubEmoji,isMe:true,P:0,W:0,D:0,L:0,GF:0,GA:0,pts:0});
+  return rows.sort((a,b)=>b.pts-a.pts);
+}
+
+function createClub(){
+  const nm=document.getElementById('in-name').value.trim();
+  if(!nm){toast('Введи название клуба!');return;}
+  G={
+    sport:selSportVal,clubName:nm,clubEmoji:selEmojiVal,kitColor:KIT_COLORS[selKitIdx],
+    country:document.getElementById('in-country').value,
+    tactic:document.getElementById('in-tactic').value,
+    tier:0,season:1,matchday:0,budget:30000,
+    W:0,D:0,L:0,GF:0,GA:0,
+    fans:0,clubValue:30000,
+    energy:90,
+    players:[],staff:{head:0,attack:0,def:0,fit:0,doc:0,scout:0,analyst:0},
+    staffSalaries:{},
+    infra:{stadium:0,training:0,medical:0,office:0,locker:0},
+    sponsors:[],results:[],table:[],
+    lastTrainDay:-1,lastMatchDay:-1,
+    injuryPenalty:0,
+  };
+  G.players=genSquad();
+  G.table=genTable(0);
+  marketPool=genMarket(0);
+  save();
+  const su = document.getElementById('screen-setup');
+  su.classList.remove('active');
+  su.style.display = 'none';
+  document.getElementById('nav').style.display='flex';
+  goTo('home', document.querySelector('.nb[data-tab="home"]') || document.querySelector('.nb'));
+  scheduleEvent();
+  renderAll();
+  toast('⚽ Клуб создан! Ты — директор!');
+  if(tg)tg.MainButton.setText('▶ Играть матч').show().onClick(startMatch);
+}
+
+// ── TAB NAVIGATION ──
+const TABS=['home','squad','table','transfers','staff','finance'];
+function goTo(id,btn){
+  // Прячем setup полностью
+  const su = document.getElementById('screen-setup');
+  su.classList.remove('active');
+  su.style.display = 'none';
+  // Показываем нав
+  document.getElementById('nav').style.display = 'flex';
+  // Скрываем все табы
+  TABS.forEach(t=>document.getElementById('screen-'+t).classList.remove('active'));
+  document.getElementById('screen-'+id).classList.add('active');
+  document.querySelectorAll('.nb').forEach(b=>b.classList.remove('on'));
+  if(btn)btn.classList.add('on');
+  else document.querySelectorAll('.nb').forEach(b=>{if(b.getAttribute('onclick')&&b.getAttribute('onclick').includes("'"+id+"'"))b.classList.add('on');});
+  if(id==='transfers')renderTransfers();
+  if(id==='staff')renderStaff();
+  if(id==='finance')renderFinance();
+  if(id==='squad')renderSquad();
+  if(id==='table')renderTable();
+}
+
+// ── RENDER ALL ──
+function renderAll(){renderHome();renderSquad();renderTable();}
+
+// ── HOME ──
+function renderHome(){
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  document.getElementById('h-league-lbl').textContent=G.sport==='football'?'⚽ Лига':'🏒 Лига';
+  document.getElementById('h-league-nm').textContent=cfg.league;
+  document.getElementById('h-tour').textContent=`Тур ${G.matchday}/10 · Сезон ${G.season}`;
+  const myPos=G.table.findIndex(t=>t.isMe)+1;
+  document.getElementById('h-pos').textContent=myPos||'—';
+  document.getElementById('s-w').textContent=G.W;
+  document.getElementById('s-d').textContent=G.D;
+  document.getElementById('s-l').textContent=G.L;
+  document.getElementById('s-p').textContent=G.W*3+G.D;
+  document.getElementById('h-budget').textContent='₽'+fmt(G.budget);
+  const totalInc=cfg.income+G.sponsors.reduce((s,sp)=>s+sp.pm,0);
+  const totalSal=totalWages();
+  document.getElementById('h-inc-badge').textContent='+₽'+fmt(totalInc)+'/матч';
+  document.getElementById('h-sal-badge').textContent='-₽'+fmt(totalSal)+'/мес';
+  document.getElementById('h-fame').textContent='👥 '+fmt(G.fans);
+  const ep=Math.round(G.energy);
+  document.getElementById('h-energy').textContent=ep+'%';
+  document.getElementById('h-ebar').style.width=ep+'%';
+
+  // next match
+  const opp=TEAM_NAMES_F[rnd(0,14)]; // static for display
+  document.getElementById('mc-h-ico').textContent=G.clubEmoji;
+  document.getElementById('mc-h-nm').textContent=G.clubName;
+  document.getElementById('mc-h-rat').textContent='★ '+Math.round(avgRat());
+  const oppEmoji=rndEmoji(G.sport);
+  const oppRat=rnd(cfg.oppRange[0],cfg.oppRange[1]);
+  document.getElementById('mc-a-ico').textContent=oppEmoji;
+  document.getElementById('mc-a-nm').textContent=rndTeamName(G.sport);
+  document.getElementById('mc-a-rat').textContent='★ '+oppRat;
+  document.getElementById('mc-lbl').textContent=G.matchday>=10?'🏁 Сезон завершён — старт нового':'⚡ Следующий матч';
+  document.getElementById('btn-play').textContent=G.matchday>=10?'🔄 Новый сезон':'▶ Играть матч';
+  document.getElementById('btn-play').disabled=G.energy<15&&G.matchday<10;
+  document.getElementById('btn-train').disabled=G.lastTrainDay===G.matchday||G.matchday>=10;
+
+  // results
+  if(G.results.length){
+    document.getElementById('results-block').style.display='block';
+    document.getElementById('results-list').innerHTML=G.results.slice(0,5).map(r=>{
+      const cls=r.res==='W'?'rsc-w':r.res==='D'?'rsc-d':'rsc-l';
+      return `<div class="res-row"><span class="rr-h">${r.h}</span><span class="rr-sc ${cls}">${r.hg}:${r.ag}</span><span class="rr-a">${r.a}</span></div>`;
+    }).join('');
+  }
+
+  // events ticker
+  renderEventsTicker();
+}
+
+function renderEventsTicker(){
+  const el=document.getElementById('events-ticker');
+  if(!pendingEvents.length){el.innerHTML='';return;}
+  el.innerHTML=pendingEvents.slice(0,3).map((ev,i)=>`
+    <div class="ev-item ${ev.urgent?'urgent':'good'}" onclick="openEventModal(${i})">
+      <div class="ev-ico">${ev.ico}</div>
+      <div class="ev-body">
+        <div class="ev-title">${ev.title}</div>
+        <div class="ev-sub">${ev.body.slice(0,60)}… Нажми чтобы решить</div>
+      </div>
+    </div>`).join('');
+}
+
+// ── SQUAD RENDER ──
+function renderSquad(){
+  const isFoot=G.sport==='football';
+  document.getElementById('pitch-view').style.display=isFoot?'block':'none';
+  document.getElementById('hockey-lines').style.display=isFoot?'none':'block';
+  if(document.getElementById('tactic-select').value!==G.tactic){
+    document.getElementById('tactic-select').value=G.tactic;
+  }
+  if(isFoot)renderPitch();else renderHockeyLines();
+  renderSquadList();
+}
+
+function renderPitch(){
+  const tac=G.tactic;
+  const fmt442=POS_F[tac]||POS_F['442'];
+  const rowDef={
+    '442':[[fmt442[0]],fmt442.slice(1,5),fmt442.slice(5,9),fmt442.slice(9)],
+    '433':[[fmt442[0]],fmt442.slice(1,5),fmt442.slice(5,8),fmt442.slice(8)],
+    '532':[[fmt442[0]],fmt442.slice(1,6),fmt442.slice(6,8),[fmt442[8]],fmt442.slice(9)],
+    '352':[[fmt442[0]],fmt442.slice(1,4),fmt442.slice(4,9),fmt442.slice(9)],
+    '541':[[fmt442[0]],fmt442.slice(1,6),fmt442.slice(6,10),fmt442.slice(10)],
+  };
+  const rws=rowDef[tac]||rowDef['442'];
+  const pv=document.getElementById('pitch-view');
+  // Build lineup map: pos -> player (first available)
+  const usedIds=new Set();
+  const lineup={};
+  rws.flat().forEach(function(pos){
+    var p=G.players.find(function(pl){return pl.pos===pos&&!pl.injured&&!usedIds.has(pl.id);});
+    lineup[pos]=p||null;
+    if(p)usedIds.add(p.id);
+  });
+  var pitchHtml='<div class="pitch">';
+  rws.filter(function(r){return r.length;}).forEach(function(row){
+    pitchHtml+='<div class="pitch-row">';
+    row.forEach(function(pos){
+      var p=lineup[pos];
+      var inim=p?p.name.split(' ').map(function(x){return x[0];}).join(''):pos.slice(0,2);
+      var cls=p?(p.energy<40?'low-e':p.injured?'injured':'filled'):'empty';
+      var selcls=(swapSlot&&swapSlot.type==='pitch'&&swapSlot.pos===pos)?' selected':'';
+      var pid=p?p.id:'null';
+      var pidArg=p?('"'+p.id+'"'):'null';
+      pitchHtml+='<div class="pspot'+selcls+'" onclick="onSlotClick(\'pitch\',\''+pos+'\','+pidArg+')">';
+      pitchHtml+='<div class="ps-ico '+cls+'">'+inim+'</div>';
+      pitchHtml+='<div class="ps-nm">'+(p?p.name.split(' ').slice(-1)[0]:pos)+'</div>';
+      pitchHtml+='</div>';
+    });
+    pitchHtml+='</div>';
+  });
+  pitchHtml+='</div>';
+  pv.innerHTML=pitchHtml;
+}
+
+function renderHockeyLines(){
+  var lines=[
+    {label:'🥅 Вратарь + 1-е звено',key:'line1',positions:['GK','LD','RD','LW','C','RW']},
+    {label:'🏒 2-е звено',key:'line2',positions:['LW','C','RW']},
+    {label:'🏒 3-е звено',key:'line3',positions:['LW','C','RW']},
+    {label:'🏒 4-е звено',key:'line4',positions:['LW','C','RW']},
+  ];
+  var el=document.getElementById('hockey-lines');
+  var usedIds=new Set();
+  var lineupMap={};
+  lines.forEach(function(ln){
+    ln.positions.forEach(function(pos){
+      var key=ln.key+'_'+pos;
+      var p=G.players.find(function(pl){return pl.pos===pos&&!pl.injured&&!usedIds.has(pl.id);});
+      lineupMap[key]=p||null;
+      if(p)usedIds.add(p.id);
+    });
+  });
+  var html='';
+  lines.forEach(function(ln){
+    var rats=ln.positions.map(function(pos){var p=lineupMap[ln.key+'_'+pos];return p?p.rating:0;});
+    var avgR=rats.filter(function(r){return r>0;}).reduce(function(a,b){return a+b;},0)/Math.max(rats.filter(function(r){return r>0;}).length,1);
+    html+='<div class="hockey-line">';
+    html+='<div class="hl-hd"><div class="hl-title">'+ln.label+'</div><div class="hl-rating">★ '+Math.round(avgR)+'</div></div>';
+    html+='<div class="hl-players">';
+    ln.positions.forEach(function(pos){
+      var p=lineupMap[ln.key+'_'+pos];
+      var stateColor=p?(p.energy<40?'#ef4444':p.form>65?'#16c784':''):'';
+      var isSelected=swapSlot&&swapSlot.type==='hockey'&&swapSlot.lineKey===ln.key&&swapSlot.pos===pos;
+      var pidArg=p?("'"+p.id+"'"):'null';
+      html+='<div class="hl-slot'+(isSelected?' selected':'')+'"';
+      html+=' style="'+(stateColor?'border-color:'+stateColor:'')+'"';
+      html+=' onclick="onSlotClick(\'hockey\',\''+pos+'\','+pidArg+',\''+ln.key+'\')">';
+      html+='<div class="hsp">'+(POS_LABEL[pos]||pos)+'</div>';
+      html+='<div class="hsn">'+(p?p.name.split(' ').slice(-1)[0]:'— нажми')+'</div>';
+      html+='<div class="hsr" style="color:'+(stateColor||'#94a3b8')+'">'+(p?p.rating:'?')+'</div>';
+      html+='</div>';
+    });
+    html+='</div></div>';
+  });
+  el.innerHTML=html;
+}
+
+function renderSquadList(){
+  const positions=G.sport==='football'?['GK','LB','CB','RB','LM','CM','CAM','RM','LW','ST','RW']:['GK','LD','RD','LW','C','RW'];
+  const groups={};
+  positions.forEach(p=>groups[p]=[]);
+  G.players.forEach(p=>{
+    if(!groups[p.pos])groups[p.pos]=[];
+    groups[p.pos].push(p);
+  });
+  let html='';
+  Object.entries(groups).filter(([,v])=>v.length).forEach(([pos,players])=>{
+    html+=`<div class="pos-section"><div class="pos-hd">${POS_LABEL[pos]||pos}</div>`;
+    html+=players.map(p=>playerCard(p)).join('');
+    html+='</div>';
+  });
+  document.getElementById('squad-list').innerHTML=html||'<div style="color:var(--muted);text-align:center;padding:20px">Состав пуст</div>';
+}
+
+function playerCard(p){
+  const inj=p.injured?'injured':p.morale<40?'low-morale':'';
+  const rc=ratColor(p.rating);
+  return `<div class="pcard ${inj}" onclick="openPlayer('${p.id}')">
+    <div class="pc-av">${p.name[0]}</div>
+    <div class="pc-info">
+      <div class="pc-nm">${p.name} ${p.injured?'🏥':''}</div>
+      <div class="pc-meta">${POS_LABEL[p.pos]||p.pos} · ${p.age}л · ₽${fmt(p.salary)}/мес · Дог: ${p.contractSeasons}с</div>
+      <div class="pc-bars">
+        <div class="mini-bar"><div class="mini-bar-f mbe" style="width:${p.energy}%"></div></div>
+        <div class="mini-bar"><div class="mini-bar-f mbm" style="width:${p.morale}%"></div></div>
+        <div class="mini-bar"><div class="mini-bar-f mbf" style="width:${p.form}%"></div></div>
+      </div>
+    </div>
+    <div class="pc-right">
+      <div class="pc-rat ${rc}">${p.rating}</div>
+      <div class="pc-pos-tag">${p.injured?'ТРАВМА':p.form>65?'🔥':p.morale<40?'😤':'ok'}</div>
+    </div>
+  </div>`;
+}
+
+// ── PLAYER MODAL ──
+function openPlayer(id){
+  const p=G.players.find(x=>x.id===id)||marketPool.find(x=>x.id===id);
+  if(!p)return;
+  curPlayer=p;
+  const inSquad=G.players.some(x=>x.id===id);
+  document.getElementById('pm-title').textContent=p.name;
+  document.getElementById('pm-stats').innerHTML=[
+    {l:'Рейтинг',v:p.rating,c:ratColor(p.rating)},
+    {l:'Возраст',v:p.age+'л'},
+    {l:'Потенциал',v:p.potential},
+    {l:'Энергия',v:p.energy+'%'},
+    {l:'Мораль',v:p.morale+'%'},
+    {l:'Форма',v:p.form+'%'},
+    {l:'Голы',v:p.goals||0},
+    {l:'Передачи',v:p.assists||0},
+    {l:'Зарплата',v:'₽'+fmt(p.salary)},
+  ].map(s=>`<div class="pm-stat"><div class="psv ${s.c||''}">${s.v}</div><div class="psl">${s.l}</div></div>`).join('');
+  
+  const actions=[];
+  if(inSquad){
+    actions.push({txt:'🔄 Заменить позицию',cls:'ba-blue',fn:`changePos('${p.id}')`});
+    actions.push({txt:'💊 Лечить (₽2000)',cls:'ba-blue',fn:`healPlayer('${p.id}')`,hide:!p.injured});
+    actions.push({txt:'💰 Продлить контракт (+₽200/мес)',cls:'ba-green',fn:`renewContract('${p.id}')`});
+    actions.push({txt:'💸 Продать игрока',cls:'ba-red',fn:`sellPlayer('${p.id}')`});
+    actions.push({txt:'🏠 Отдать в аренду',cls:'ba-gray',fn:`loanOut('${p.id}')`});
+  }
+  document.getElementById('pm-actions').innerHTML=actions.filter(a=>!a.hide).map(a=>`<button class="btn-action ${a.cls}" onclick="${a.fn};closeModal('player-modal')">${a.txt}</button>`).join('');
+  document.getElementById('player-modal').classList.add('on');
+}
+
+function closeModal(id){document.getElementById(id).classList.remove('on');}
+
+function changePos(id){
+  const p=G.players.find(x=>x.id===id);
+  if(!p)return;
+  const allPos=G.sport==='football'?['GK','LB','CB','RB','CM','CAM','LW','ST','RW']:['GK','LD','RD','LW','C','RW'];
+  const cur=allPos.indexOf(p.pos);
+  p.pos=allPos[(cur+1)%allPos.length];
+  save();renderSquad();toast('Позиция изменена: '+p.name+' → '+(POS_LABEL[p.pos]||p.pos));
+}
+function healPlayer(id){
+  const p=G.players.find(x=>x.id===id);
+  if(!p||!p.injured){toast('Игрок не травмирован');return;}
+  if(G.budget<2000){toast('❌ Нет ₽2000');return;}
+  G.budget-=2000;p.injured=false;p.injuryTurns=0;
+  save();renderAll();toast('✅ '+p.name+' вылечен!');
+}
+function renewContract(id){
+  const p=G.players.find(x=>x.id===id);
+  if(!p)return;
+  p.salary+=200;p.contractSeasons+=2;p.morale=clamp(p.morale+15,0,100);
+  save();renderAll();toast('📝 Контракт продлён! +₽200/мес');
+}
+function sellPlayer(id){
+  const p=G.players.find(x=>x.id===id);
+  if(!p)return;
+  const price=Math.floor(p.rating*p.rating*100+rnd(500,2000)*p.rating);
+  G.budget+=price;G.players=G.players.filter(x=>x.id!==id);
+  save();renderAll();toast(`💸 ${p.name} продан за ₽${fmt(price)}!`);
+}
+function loanOut(id){
+  const p=G.players.find(x=>x.id===id);
+  if(!p)return;
+  const fee=Math.floor(p.salary*2);G.budget+=fee;
+  p.energy=100;p.form=clamp(p.form+10,0,100);
+  save();renderAll();toast(`🏠 ${p.name} отдан в аренду, получено ₽${fmt(fee)}`);
+}
+
+// ── TABLE ──
+function renderTable(){
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  document.getElementById('tbl-title').textContent=cfg.league+' · Сезон '+G.season;
+  const sorted=[...G.table].sort((a,b)=>b.pts-a.pts||(b.GF-b.GA)-(a.GF-a.GA));
+  document.getElementById('tbl-body').innerHTML=sorted.map((t,i)=>{
+    const promo=i<cfg.promAt?'promo':'';const rel=i>=sorted.length-2&&G.tier>0?'rel':'';
+    const me=t.isMe?'me':'';
+    const posCls=i===0?'g':i===1?'s':i===2?'b':'';
+    const gd=t.GF-t.GA;
+    return `<div class="tbl-row ${promo} ${rel} ${me}">
+      <div class="tr-pos2 ${posCls}">${i+1}</div>
+      <div class="tr-club2"><span class="tr-ico2">${t.emoji}</span><span class="tr-nm2">${t.isMe?'<b>'+t.name+'</b>':t.name}</span></div>
+      <div class="tr-st">${t.P}</div><div class="tr-st">${t.W}</div><div class="tr-st">${t.L}</div>
+      <div class="tr-gd">${gd>=0?'+':''}${gd}</div>
+      <div class="tr-pts2">${t.pts}</div>
+    </div>`;
+  }).join('');
+  if(G.tier>=2)document.getElementById('cup-info').innerHTML=`<b>🏆 Кубок ${cfg.league.split(' ')[0]}</b><br><span style="color:var(--muted2);font-size:11px">Доступен с 5-го матча. Победитель +200% бюджета сезона!</span>`;
+}
+
+// ── TRANSFERS ──
+function renderTransfers(){
+  const el=document.getElementById('transfer-list');
+  const filtered=curMarketFilter==='all'?marketPool:curMarketFilter==='youth'?marketPool.filter(p=>p.isYouth):marketPool.filter(p=>POS_GRP(p.pos)===curMarketFilter);
+  if(!filtered.length){el.innerHTML='<div style="color:var(--muted);text-align:center;padding:20px">Нет игроков в фильтре</div>';return;}
+  const hasScout=G.staff.scout>0;
+  el.innerHTML=filtered.map(p=>{
+    const rc=ratColor(p.rating);
+    const canBuy=G.budget>=p.price;
+    const canLoan=G.budget>=p.loanCost;
+    const potStr=hasScout?`Потенциал: ${p.potential}`:'Потенциал: ?';
+    return `<div class="market-card">
+      <div class="mc2-top">
+        <div class="mc2-av" style="background:${KIT_COLORS[rnd(0,7)]}">${p.name[0]}</div>
+        <div class="mc2-info">
+          <div class="mc2-nm">${p.name} ${p.isYouth?'🌟':''}</div>
+          <div class="mc2-meta">${POS_LABEL[p.pos]||p.pos} · ${p.age}л · ₽${fmt(p.salary)}/мес</div>
+          <div class="mc2-potential">${potStr}</div>
+        </div>
+        <div class="mc2-rat ${rc}">${p.rating}</div>
+      </div>
+      <div class="mc2-bottom">
+        <div><div class="mc2-price">₽${fmt(p.price)}</div><div class="mc2-sal">Аренда: ₽${fmt(p.loanCost)}</div></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn-loan" onclick="loanPlayer('${p.id}')" ${canLoan?'':'disabled'}>Аренда</button>
+          <button class="btn-buy2" onclick="buyPlayer('${p.id}')" ${canBuy?'':'disabled'}>Купить</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+function filterT(f,el){
+  curMarketFilter=f;
+  document.querySelectorAll('.ftag').forEach(x=>x.classList.remove('on'));el.classList.add('on');
+  renderTransfers();
+}
+function buyPlayer(id){
+  const p=marketPool.find(x=>x.id===id);if(!p)return;
+  if(G.budget<p.price){toast('❌ Недостаточно бюджета');return;}
+  G.budget-=p.price;G.players.push({...p});
+  marketPool=marketPool.filter(x=>x.id!==id);
+  save();renderAll();renderTransfers();toast(`✅ ${p.name} куплен за ₽${fmt(p.price)}!`);
+}
+function loanPlayer(id){
+  const p=marketPool.find(x=>x.id===id);if(!p)return;
+  if(G.budget<p.loanCost){toast('❌ Недостаточно бюджета');return;}
+  G.budget-=p.loanCost;G.players.push({...p,contractSeasons:1,isLoan:true});
+  marketPool=marketPool.filter(x=>x.id!==id);
+  save();renderAll();renderTransfers();toast(`🏠 ${p.name} взят в аренду!`);
+}
+
+// ── STAFF ──
+function renderStaff(){
+  const sl=document.getElementById('staff-list');
+  sl.innerHTML=STAFF_DEF.map(sd=>{
+    const lv=G.staff[sd.id]||0;
+    const cost=lv===0?sd.baseCost:sd.upCost*lv;
+    const hired=lv>0;
+    const sal=G.staffSalaries[sd.id]||0;
+    const bonusStr=sd.bonuses.map((b,i)=>b+(lv>0?` [Ур.${lv}]`:'')).join(' · ');
+    return `<div class="staff-card">
+      <div class="sc-hd">
+        <div class="sc-left"><div class="sc-ico">${sd.ico}</div>
+          <div class="sc-info"><div class="sc-title">${sd.name} ${hired?`<span class="sc-lvl">Ур.${lv}</span>`:''}</div>
+            <div class="sc-role">${sd.role}${hired?' · ₽'+fmt(sal)+'/мес':''}</div>
+          </div>
+        </div>
+      </div>
+      ${hired?`<div class="sc-bonus">${bonusStr}</div>`:`<div class="sc-bonus" style="color:var(--muted)">Не нанят · ${bonusStr}</div>`}
+      <div class="sc-actions">
+        ${!hired?`<button class="btn-hire" onclick="hireStaff('${sd.id}')" ${G.budget>=cost?'':'disabled'}>Нанять ₽${fmt(cost)}</button>`:`
+          ${lv<sd.maxLv?`<button class="btn-upgrade2" onclick="upgradeStaff('${sd.id}')" ${G.budget>=cost?'':'disabled'}>▲ ₽${fmt(cost)}</button>`:''}
+          <button class="btn-fire" onclick="fireStaff('${sd.id}')">Уволить</button>`}
+      </div>
+    </div>`;
+  }).join('');
+
+  const il=document.getElementById('infra-list');
+  il.innerHTML=INFRA_DEF.map(inf=>{
+    const lv=G.infra[inf.id]||0;
+    const cost=inf.baseCost+inf.upCost*lv;
+    const pct=lv/inf.maxLv*100;
+    return `<div class="infra-card">
+      <div class="ic-hd">
+        <div class="ic-title"><div class="ic-ico">${inf.ico}</div><div class="ic-nm">${inf.name} — Ур.${lv}/${inf.maxLv}</div></div>
+        ${lv<inf.maxLv?`<div class="ic-cost">₽${fmt(cost)}</div>`:'<div style="color:var(--acc);font-size:11px">МАКС</div>'}
+      </div>
+      <div class="ic-lvl-bar"><div class="ic-lvl-fill" style="width:${pct}%"></div></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+        <div class="ic-bonus">${inf.bonuses[Math.min(lv,inf.bonuses.length-1)]}</div>
+        ${lv<inf.maxLv?`<button class="btn-upgrade3" onclick="upgradeInfra('${inf.id}')" ${G.budget>=cost?'':'disabled'}>Улучшить</button>`:''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function hireStaff(id){
+  const sd=STAFF_DEF.find(s=>s.id===id);
+  if(G.budget<sd.baseCost){toast('❌ Нет бюджета');return;}
+  G.budget-=sd.baseCost;G.staff[id]=1;
+  const sal=sd.salaryBase*(1+rnd(0,3)*0.2);G.staffSalaries[id]=Math.floor(sal);
+  save();renderStaff();renderHome();toast(`✅ ${sd.name} нанят!`);
+}
+function upgradeStaff(id){
+  const sd=STAFF_DEF.find(s=>s.id===id);
+  const lv=G.staff[id];const cost=sd.upCost*lv;
+  if(G.budget<cost){toast('❌ Нет бюджета');return;}
+  G.budget-=cost;G.staff[id]++;G.staffSalaries[id]=Math.floor((G.staffSalaries[id]||0)*1.3);
+  save();renderStaff();toast(`📈 ${sd.name} повышен до Ур.${G.staff[id]}!`);
+}
+function fireStaff(id){
+  const sd=STAFF_DEF.find(s=>s.id===id);
+  G.staff[id]=0;delete G.staffSalaries[id];
+  save();renderStaff();toast(`${sd.name} уволен.`);
+}
+function upgradeInfra(id){
+  const inf=INFRA_DEF.find(i=>i.id===id);
+  const lv=G.infra[id]||0;const cost=inf.baseCost+inf.upCost*lv;
+  if(G.budget<cost){toast('❌ Нет бюджета');return;}
+  G.budget-=cost;G.infra[id]=lv+1;
+  save();renderStaff();renderHome();toast(`🏗 ${inf.name} улучшена до Ур.${G.infra[id]}!`);
+}
+
+// ── FINANCE ──
+function renderFinance(){
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  document.getElementById('fin-budget').textContent='₽'+fmt(G.budget);
+  const spInc=G.sponsors.reduce((s,sp)=>s+sp.pm,0);
+  const totInc=cfg.income+spInc;
+  const totExp=totalWages();
+  document.getElementById('fin-inc').textContent='₽'+fmt(totInc);
+  document.getElementById('fin-exp').textContent='₽'+fmt(totExp);
+  document.getElementById('fin-val2').textContent='₽'+fmt(G.clubValue||G.budget*2);
+  document.getElementById('fin-fans').textContent=fmt(G.fans||0);
+
+  const tickets=Math.floor(cfg.income*0.6+(G.infra.stadium||0)*500);
+  const media=Math.floor(cfg.income*0.25);
+  const merch=Math.floor(G.fans*0.05+500*(G.tier+1));
+  document.getElementById('income-list').innerHTML=[
+    {n:'🎟 Билеты',v:'+₽'+fmt(tickets),cls:'pos-c'},
+    {n:'📺 Медиа/ТВ',v:'+₽'+fmt(media),cls:'pos-c'},
+    {n:'👕 Мерч',v:'+₽'+fmt(merch),cls:'pos-c'},
+    {n:'🤝 Спонсоры',v:'+₽'+fmt(spInc),cls:'pos-c'},
+    {n:'👔 Игроки (зп)',v:'-₽'+fmt(totalPlayerSal()),cls:'neg-c'},
+    {n:'🎓 Персонал',v:'-₽'+fmt(totalStaffSal()),cls:'neg-c'},
+    {n:'🏟 Содержание',v:'-₽'+fmt(Math.floor(cfg.income*0.05)),cls:'neg-c'},
+  ].map(r=>`<div class="income-row"><span class="ir-nm">${r.n}</span><span class="ir-val ${r.cls}">${r.v}</span></div>`).join('');
+
+  const avail=SPONSOR_DEF.filter(s=>s.minTier<=G.tier);
+  document.getElementById('sponsor-list').innerHTML=avail.map((s,i)=>{
+    const signed=G.sponsors.some(sp=>sp.name===s.name);
+    return `<div class="sponsor-card2">
+      <div class="sp2-hd">
+        <div><div class="sp2-nm">${s.name}</div><div class="sp2-detail">${s.desc}</div></div>
+        <button class="btn-sign2" onclick="signSponsor(${i})" ${signed?'disabled':''}>${signed?'✅ Подписан':'Подписать'}</button>
+      </div>
+      <div class="sp2-val">+₽${fmt(s.pm)}/матч · ${s.dur} сезона</div>
+    </div>`;
+  }).join('');
+}
+function totalPlayerSal(){return G.players.reduce((s,p)=>s+p.salary,0);}
+function totalStaffSal(){return Object.values(G.staffSalaries).reduce((s,v)=>s+v,0);}
+function totalWages(){return totalPlayerSal()+totalStaffSal();}
+function signSponsor(idx){
+  const s=SPONSOR_DEF[idx];
+  if(G.sponsors.some(sp=>sp.name===s.name)){toast('Уже подписан!');return;}
+  G.sponsors.push({...s});save();renderFinance();renderHome();
+  toast(`✅ Спонсор "${s.name}" подписан!`);
+}
+
+// ── TRAINING ──
+function doTraining(){
+  if(G.lastTrainDay===G.matchday){toast('Сегодня уже тренировались!');return;}
+  G.lastTrainDay=G.matchday;
+  const fitBonus=G.staff.fit*5;const baseBonus=G.staff.head*2;
+  const infraBonus=(G.infra.training||0)*3;
+  G.players.forEach(p=>{
+    if(!p.injured){
+      p.energy=clamp(p.energy+15+fitBonus,-0,100);
+      p.form=clamp(p.form+5+baseBonus,-0,100);
+      p.morale=clamp(p.morale+5+infraBonus,-0,100);
+      if(Math.random()<0.15)p.rating=Math.min(p.potential,p.rating+1);
+    }
+  });
+  G.energy=clamp(G.energy+20+fitBonus,0,100);
+  G.budget-=Math.floor(500*(G.tier+1));
+  save();renderAll();toast(`🏋️ Тренировка завершена! Энергия +${15+fitBonus}%, Форма +${5+baseBonus}%`);
+}
+function changeTactic(v){G.tactic=v;save();renderSquad();toast('Тактика изменена: '+v);}
+
+// ── MATCH ──
+function avgRat(){
+  const active=G.players.filter(p=>!p.injured);
+  if(!active.length)return 30;
+  return active.reduce((s,p)=>s+(p.rating*(p.form/100)*(p.morale/100)),0)/active.length;
+}
+function staffAttackBonus(){return (G.staff.attack||0)*4+(G.staff.head||0)*2;}
+function staffDefBonus(){return (G.staff.def||0)*4+(G.staff.head||0)*2;}
+
+let matchOppName='', matchOppRat=0, matchOppEmoji='';
+
+function startMatch(){
+  if(G.matchday>=10){startNewSeason();return;}
+  if(G.energy<15){toast('⚡ Энергия слишком низкая! Потренируйся.');return;}
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  matchOppRat=rnd(cfg.oppRange[0],cfg.oppRange[1]);
+  matchOppName=rndTeamName(G.sport);
+  matchOppEmoji=rndEmoji(G.sport);
+
+  document.getElementById('mo-h-ico').textContent=G.clubEmoji;
+  document.getElementById('mo-h-nm').textContent=G.clubName;
+  document.getElementById('mo-a-ico').textContent=matchOppEmoji;
+  document.getElementById('mo-a-nm').textContent=matchOppName;
+  document.getElementById('mo-score').textContent='0:0';
+  document.getElementById('mo-log').innerHTML='';
+  document.getElementById('mo-fill').style.width='0%';
+  document.getElementById('mo-min').textContent="0'";
+  document.getElementById('btn-dismiss').classList.remove('show');
+  document.getElementById('mo-stats-row').style.display='none';
+  document.getElementById('mo-title').textContent='🏟 МАТЧ!';
+  document.getElementById('match-ov').classList.add('on');
+
+  animateMatch();
+}
+
+function animateMatch(){
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  const myRat=avgRat()+staffAttackBonus()*0.5;
+  const oppRat=matchOppRat;
+  const myAtk=myRat/100+staffAttackBonus()/200;
+  const oppAtk=oppRat/100;
+  const myDef=(myRat/100+staffDefBonus()/200)*(G.infra.locker?1.05:1);
+  const oppDef=oppRat/100+0.1;
+
+  // Generate match events
+  const goalChance=0.07; const duration=90;
+  const events=[];let hG=0,aG=0,shots=0,oppShots=0;
+
+  for(let min=1;min<=duration;min++){
+    if(Math.random()<goalChance){
+      const myAttacks=Math.random()<(myAtk/(myAtk+oppDef+0.1));
+      if(myAttacks){hG++;shots++;const scorer=G.players.filter(p=>!p.injured)[Math.floor(Math.random()*G.players.filter(p=>!p.injured).length)];if(scorer){scorer.goals++;events.push({min,type:'goal',home:true,name:scorer.name.split(' ')[1]||scorer.name});}}
+      else{aG++;oppShots++;events.push({min,type:'goal',home:false,name:matchOppName.slice(0,6)});}
+    }
+    if(Math.random()<0.04){const p=G.players.filter(pl=>!pl.injured)[rnd(0,G.players.filter(pl=>!pl.injured).length-1)];if(p)events.push({min,type:'yellow',home:true,name:p.name.split(' ')[1]||p.name});}
+    if(Math.random()<0.008){const p=G.players.filter(pl=>!pl.injured)[rnd(0,G.players.filter(pl=>!pl.injured).length-1)];if(p){p.injured=true;p.injuryTurns=rnd(1,3);events.push({min,type:'injury',home:true,name:p.name.split(' ')[1]||p.name});}}
+  }
+  shots=Math.max(shots+rnd(2,6),shots);oppShots=Math.max(oppShots+rnd(1,5),oppShots);
+  const possession=clamp(Math.round(50+(myRat-oppRat)*1.5),25,75);
+
+  // Animate
+  const STEPS=32;let step=0;
+  const shownEvents=new Set();
+  const tick=setInterval(()=>{
+    step++;const pct=step/STEPS;const minute=Math.floor(pct*90);
+    document.getElementById('mo-fill').style.width=(pct*100)+'%';
+    document.getElementById('mo-min').textContent=minute+"'";
+    const curEvs=events.filter(e=>e.min<=minute);
+    const curH=curEvs.filter(e=>e.home&&e.type==='goal').length;
+    const curA=curEvs.filter(e=>!e.home&&e.type==='goal').length;
+    document.getElementById('mo-score').textContent=curH+':'+curA;
+    const log=document.getElementById('mo-log');
+    curEvs.forEach(ev=>{
+      const eKey=ev.min+'_'+ev.type+'_'+ev.name;
+      if(!shownEvents.has(eKey)){
+        shownEvents.add(eKey);
+        const ico=ev.type==='goal'?'⚽':ev.type==='yellow'?'🟨':ev.type==='injury'?'🏥':'📌';
+        const div=document.createElement('div');div.className='mo-ev';
+        div.innerHTML=`<span class="mo-ev-min">${ev.min}'</span><span class="mo-ev-ico">${ico}</span><span>${ev.home?G.clubName.slice(0,6):matchOppName.slice(0,6)} — ${ev.name}</span>`;
+        log.appendChild(div);log.scrollTop=log.scrollHeight;
+      }
+    });
+    if(step>=STEPS){
+      clearInterval(tick);
+      document.getElementById('mo-score').textContent=hG+':'+aG;
+      document.getElementById('mo-stats-row').style.display='flex';
+      document.getElementById('ms-shots').textContent=shots;
+      document.getElementById('ms-poss').textContent=possession+'%';
+      document.getElementById('ms-corners').textContent=rnd(2,10);
+      finalizeMatch(hG,aG,possession);
+    }
+  },90);
+}
+
+function finalizeMatch(h,a,poss){
+  const res=h>a?'W':h===a?'D':'L';
+  const pts=res==='W'?3:res==='D'?1:0;
+  G.W+=res==='W'?1:0;G.D+=res==='D'?1:0;G.L+=res==='L'?1:0;
+  G.GF+=h;G.GA+=a;G.matchday++;
+
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  const spInc=G.sponsors.reduce((s,sp)=>s+sp.pm,0);
+  const inc=cfg.income+spInc+Math.floor(G.fans*0.05);
+  const wages=totalWages();
+  G.budget+=inc;G.budget-=Math.floor(wages/4); // monthly wages /4 per match
+
+  // Energy drain
+  const fitRecov=(G.staff.fit||0)*5;
+  G.energy=clamp(G.energy-20+fitRecov,0,100);
+  G.players.forEach(p=>{
+    if(!p.injured){
+      p.energy=clamp(p.energy-15+fitRecov*0.5,0,100);
+      p.morale=clamp(p.morale+(res==='W'?8:res==='D'?0:-10),0,100);
+      p.form=clamp(p.form+(res==='W'?3:res==='D'?1:-2),0,100);
+    }else{p.injuryTurns--;if(p.injuryTurns<=0){p.injured=false;p.injuryTurns=0;}}
+  });
+
+  // Fans
+  G.fans+=res==='W'?rnd(50,200):res==='D'?rnd(0,50):-rnd(10,50);
+  G.fans=Math.max(0,G.fans);
+
+  // Club value
+  G.clubValue=Math.floor((G.budget+(G.tier+1)*50000+G.fans*10)*(1+G.tier*0.3));
+
+  // Update table
+  const me=G.table.find(t=>t.isMe);
+  if(me){me.W=G.W;me.D=G.D;me.L=G.L;me.P=G.W+G.D+G.L;me.GF=G.GF;me.GA=G.GA;me.pts=G.W*3+G.D;}
+  // Simulate other teams
+  G.table.forEach(t=>{
+    if(!t.isMe&&Math.random()<0.75){
+      const r2=rnd(0,2);if(r2===0){t.W++;t.pts+=3;}else if(r2===1){t.D++;t.pts++;}else{t.L++;}
+      t.P++;t.GF+=rnd(0,3);t.GA+=rnd(0,2);
+    }
+  });
+  G.table.sort((a,b)=>b.pts-a.pts||(b.GF-b.GA)-(a.GF-a.GA));
+
+  G.results.unshift({h:G.clubName,a:matchOppName,hg:h,ag:a,res,pts});
+  if(G.results.length>8)G.results.pop();
+
+  const titles={W:'🎉 ПОБЕДА!',D:'🤝 НИЧЬЯ!',L:'😔 ПОРАЖЕНИЕ'};
+  document.getElementById('mo-title').textContent=titles[res];
+  document.getElementById('btn-dismiss').classList.add('show');
+
+  if(G.matchday>=10)scheduleSeasonEnd();
+  scheduleEvent();
+  save();
+}
+
+function dismissMatch(){
+  document.getElementById('match-ov').classList.remove('on');
+  renderAll();
+  if(G.matchday>=10){setTimeout(()=>toast('🏁 Сезон завершён! Нажми "Играть" для нового сезона'),500);}
+}
+
+function startNewSeason(){
+  const sorted=[...G.table].sort((a,b)=>b.pts-a.pts);
+  const myPos=sorted.findIndex(t=>t.isMe)+1;
+  const cfg=TIERS[G.sport][Math.min(G.tier,7)];
+  const promoted=myPos<=cfg.promAt&&G.tier<7;
+  const relegated=myPos>=sorted.length-1&&G.tier>0;
+  if(promoted){
+    G.tier++;
+    document.getElementById('pb-ico').textContent=G.tier>=6?'🏆':'🎉';
+    document.getElementById('pb-title').textContent=G.tier===7?'ЕВРОКУБКИ!':'ПОВЫШЕНИЕ!';
+    document.getElementById('pb-sub').textContent='Добро пожаловать в '+TIERS[G.sport][G.tier].league+'!';
+    document.getElementById('promo-banner').classList.add('show');
+    setTimeout(()=>document.getElementById('promo-banner').classList.remove('show'),5000);
+    toast('🎉 Повышение класса!');
+    marketPool=genMarket(G.tier);
+  }else if(relegated){
+    G.tier=Math.max(0,G.tier-1);toast('😔 Вылет в низший дивизион');
+    marketPool=genMarket(G.tier);
+  }
+  G.season++;G.matchday=0;G.W=0;G.D=0;G.L=0;G.GF=0;G.GA=0;
+  G.energy=100;G.players.forEach(p=>{p.energy=100;p.morale=clamp(p.morale+20,0,100);});
+  // Contract expiry
+  G.players=G.players.filter(p=>{
+    p.contractSeasons--;
+    if(p.contractSeasons<=0&&Math.random()<0.5){toast(`📋 ${p.name} покинул клуб (контракт)`);}
+    return p.contractSeasons>0;
+  });
+  G.table=genTable(G.tier);
+  save();renderAll();
+}
+
+function scheduleSeasonEnd(){/* handled in startNewSeason via btn */}
+
+// ── EVENTS ──
+function scheduleEvent(){
+  const chance=G.matchday<=1?0.85:0.65;
+  if(Math.random()<chance){
+    const available=EVENTS_POOL.filter(e=>!pendingEvents.some(p=>p.title===e.title));
+    if(!available.length)return;
+    const ev=available[rnd(0,available.length-1)];
+    pendingEvents.push({...ev,urgent:Math.random()<0.25});
+    renderEventsTicker();
+  }
+}
+function openEventModal(idx){
+  const ev=pendingEvents[idx];if(!ev||!ev.choices)return;
+  document.getElementById('em-ico').textContent=ev.ico||'📋';
+  document.getElementById('em-title').textContent=ev.title||'Событие';
+  document.getElementById('em-body').textContent=ev.body||'';
+  document.getElementById('em-choices').innerHTML=(ev.choices||[]).map((c,i)=>`
+    <button class="ev-choice ${c.cls||'ec-blue'}" onclick="resolveEvent(${idx},${i})">${c.ico||''} ${c.txt||'OK'}</button>`).join('');
+  document.getElementById('ev-modal').classList.add('on');
+}
+function resolveEvent(evIdx,choiceIdx){
+  const ev=pendingEvents[evIdx];if(!ev||!ev.choices)return;
+  const choice=ev.choices[choiceIdx];if(!choice)return;
+  let result;
+  try{result=choice.cb(G);}catch(e){result='Событие обработано.';}
+  if(result===false)return;
+  pendingEvents.splice(evIdx,1);
+  document.getElementById('ev-modal').classList.remove('on');
+  save();renderAll();
+  if(result)toast('📋 '+result);
+}
+
+// ── TOAST ──
+function toast(msg,dur=2800){
+  const t=document.getElementById('toast');
+  t.textContent=msg;t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),dur);
+}
+
+// ── INIT ──
+window.addEventListener('DOMContentLoaded',()=>{
+  document.getElementById('nav').style.display='none';
+  renderEmojiGrid();renderKitRow();
+  selEmojiVal=EMOJIS_F[0];
+
+  if(load()&&G.clubName){
+    const su2 = document.getElementById('screen-setup');
+    su2.classList.remove('active');
+    su2.style.display = 'none';
+    document.getElementById('nav').style.display='flex';
+    if(!marketPool.length)marketPool=genMarket(G.tier||0);
+    goTo('home', document.querySelector('.nb[data-tab="home"]') || document.querySelector('.nb'));
+    renderAll();
+    if(tg)tg.MainButton.setText('▶ Играть матч').show().onClick(startMatch);
+  } else {
+    // Нет клуба — показываем setup
+    const su2 = document.getElementById('screen-setup');
+    su2.classList.add('active');
+    su2.style.display = 'flex';
+    document.getElementById('nav').style.display='none';
+  }
+});
+
+// ══════════════════════════════════════
+//  LINEUP SWAP SYSTEM
+// ══════════════════════════════════════
+let swapSlot = null; // {type:'pitch'|'hockey', pos, playerId, lineKey?}
+
+function onSlotClick(type, pos, playerId, lineKey) {
+  swapSlot = { type, pos, playerId: playerId || null, lineKey: lineKey || null };
+  openSwapModal(type, pos, playerId, lineKey);
+}
+
+function openSwapModal(type, pos, currentPlayerId, lineKey) {
+  const posLabel = POS_LABEL[pos] || pos;
+  const currentPlayer = currentPlayerId ? G.players.find(p => p.id === currentPlayerId) : null;
+
+  document.getElementById('swap-pos-label').textContent = posLabel;
+
+  // All available players to put here
+  const allPlayers = [...G.players].sort((a, b) => b.rating - a.rating);
+
+  let html = '';
+
+  // Option: remove player from slot (set empty)
+  if (currentPlayer) {
+    html += `<div class="swap-empty" onclick="confirmSwap(null)">
+      ❌ Убрать ${currentPlayer.name.split(' ').slice(-1)[0]} из стартового состава
+    </div>`;
+  }
+
+  html += allPlayers.map(p => {
+    const isCurrent = currentPlayerId === p.id;
+    const rc = ratColor(p.rating);
+    const energyColor = p.energy < 40 ? '#ef4444' : p.energy < 65 ? '#f59e0b' : '#16c784';
+    const posMatch = p.pos === pos;
+    return `<div class="swap-player-row${isCurrent ? ' cur-slot' : ''}" onclick="confirmSwap('${p.id}')">
+      <div class="swap-av" style="background:${p.injured?'#1f1010':'#1a2640'}">${p.name[0]}</div>
+      <div class="swap-info">
+        <div class="swap-nm">${p.name} ${p.injured ? '🏥' : ''} ${posMatch ? '<span style="color:#16c784;font-size:10px">✓ позиция</span>' : ''}</div>
+        <div class="swap-meta">
+          ${POS_LABEL[p.pos]||p.pos} · ${p.age}л · 
+          <span style="color:${energyColor}">⚡${p.energy}%</span> · 
+          Форма ${p.form}%
+          ${isCurrent ? ' · <b style="color:#3b82f6">сейчас на поле</b>' : ''}
+        </div>
+      </div>
+      <div class="swap-rat ${rc}">${p.rating}</div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('swap-list').innerHTML = html;
+  document.getElementById('swap-modal').classList.add('on');
+
+  // Highlight selected slot
+  if (type === 'pitch') renderPitch();
+  else renderHockeyLines();
+}
+
+function confirmSwap(newPlayerId) {
+  if (!swapSlot) { closeSwap(); return; }
+
+  const { type, pos, playerId: oldPlayerId, lineKey } = swapSlot;
+
+  if (newPlayerId === null) {
+    // Remove from slot — player stays in squad, just position cleared conceptually
+    // We change their position to bench by giving them a bench tag
+    if (oldPlayerId) {
+      const p = G.players.find(x => x.id === oldPlayerId);
+      if (p) {
+        p.pos = 'bench_' + p.pos; // mark as benched
+        toast(`🪑 ${p.name.split(' ').slice(-1)[0]} переведён в запас`);
+      }
+    }
+    save(); closeSwap(); renderSquad(); return;
+  }
+
+  const newPlayer = G.players.find(x => x.id === newPlayerId);
+  if (!newPlayer) { closeSwap(); return; }
+  const oldPlayer = oldPlayerId ? G.players.find(x => x.id === oldPlayerId) : null;
+
+  if (oldPlayer && oldPlayer.id === newPlayer.id) {
+    // Same player — no change
+    closeSwap(); return;
+  }
+
+  // Swap positions: new player takes this pos, old player takes new player's pos
+  const newPlayerOldPos = newPlayer.pos;
+  newPlayer.pos = pos.startsWith('bench_') ? pos.replace('bench_','') : pos;
+
+  if (oldPlayer) {
+    // Old player gets new player's old position
+    oldPlayer.pos = newPlayerOldPos.startsWith('bench_') ? newPlayerOldPos.replace('bench_','') : newPlayerOldPos;
+    toast(`🔄 ${newPlayer.name.split(' ').slice(-1)[0]} ↔ ${oldPlayer.name.split(' ').slice(-1)[0]}`);
+  } else {
+    toast(`✅ ${newPlayer.name.split(' ').slice(-1)[0]} → ${POS_LABEL[pos]||pos}`);
+  }
+
+  save();
+  closeSwap();
+  renderSquad();
+}
+
+function closeSwap() {
+  swapSlot = null;
+  document.getElementById('swap-modal').classList.remove('on');
+  renderSquad();
+}
+
+// Close swap modal on overlay click
+document.addEventListener('click', e => {
+  const modal = document.getElementById('swap-modal');
+  if (modal && modal.classList.contains('on') && e.target === modal) closeSwap();
+});
+
+</script>
+
+<!-- SWAP MODAL -->
+<div class="swap-modal" id="swap-modal">
+  <div class="swap-sheet">
+    <div class="swap-title">
+      Поставить на позицию <span id="swap-pos-label">-</span>
+      <button onclick="closeSwap()" style="background:none;border:none;color:#64748b;font-size:20px;cursor:pointer">×</button>
+    </div>
+    <div id="swap-list"></div>
+  </div>
+</div>
+
+</body>
+</html>
